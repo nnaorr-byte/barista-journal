@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DialInSession, Grinder, Shot } from '../domain/types';
 import { bag, bean, grinder, shot, user } from './coffee/testData';
-import { nextShotRecommendation, repeatShot } from './nextShot';
+import { adviceForShot, nextShotRecommendation, repeatShot } from './nextShot';
 
 const next = (shots: Shot[], over: Partial<Parameters<typeof nextShotRecommendation>[0]> = {}) =>
   nextShotRecommendation({ user, bean, bag, bags: [bag], shots, grinders: [grinder], sessions: [], ...over });
@@ -113,5 +113,14 @@ describe('repeatShot', () => {
     expect(repeatShot(old, base, 'x')).toMatchObject({
       grindSetting: 11, doseGrams: 16.2, stopAtGrams: 28, brewTimeSecMin: 27, brewTimeSecMax: 32, reasons: ['x'],
     });
+  });
+});
+
+describe('adviceForShot', () => {
+  it('uses only what the journal held at that moment', () => {
+    const first = shot(1, { brewTimeSec: 40 });
+    const context = { user, bean, bag, bags: [bag], grinder };
+    expect(adviceForShot({ ...context, shot: first, shots: [first, shot(2), shot(3)] }))
+      .toEqual(adviceForShot({ ...context, shot: first, shots: [first] }));
   });
 });

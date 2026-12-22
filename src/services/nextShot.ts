@@ -3,7 +3,7 @@ import type {
 } from '../domain/types';
 import { beanNotes } from './beanNotes';
 import { newestFirst } from './coffee/consistency';
-import { decide } from './coffee/decide';
+import { decide, type DecideInput } from './coffee/decide';
 import { dialInState, sessionRecipe } from './coffee/dialIn';
 import { explain, rangeText } from './coffee/explain';
 import { sameNumbering } from './coffee/grinderResponse';
@@ -144,6 +144,11 @@ export function nextShotRecommendation(p: {
     },
     advice, judged, start: null, session, sessionShots,
   };
+}
+
+// מה המנוע אומר על שוט ישן שנשמר בלי המלצה, לפי מה שהיה ביומן באותו רגע
+export function adviceForShot(p: DecideInput): AiAdvice {
+  return explain({ decision: decide(p), shot: p.shot, grinder: p.grinder, dialIn: null });
 }
 
 // חזרה על הגדרות של שוט קיים (שוט מהיר, מתכון שמור). העצירה והטווח נשארים

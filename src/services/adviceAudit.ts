@@ -1,11 +1,13 @@
 import type { AiAdvice, Grinder, Shot } from '../domain/types';
+import { STOP_TOLERANCE } from './coffee/consistency';
+import { sameNumbering } from './coffee/grinderResponse';
+import { measuredStop } from './coffee/measurements';
 import { analyzable } from './shotFilter';
 
 // ---- תקפות המלצה שנשמרה מול הסקאלה הנוכחית של המטחנה ----
 // יעדי הטחינה מוצמדים לגבולות הסקאלה. אם הסקאלה הוגדרה לא נכון ותוקנה
-// אחר כך, ההמלצות שנשמרו בינתיים שגויות פעמיים: גם בטקסט ("הגעת לקצה
-// הגס, 6") וגם ביעד המספרי — וגם הביקורת כאן הייתה שופטת מולו.
-// המלצה בלי חותם נשמרה לפני שהחותם נוסף, ולכן גם היא אינה תקפה.
+// אחר כך, המספרים שנשמרו בינתיים לא תקפים. המלצה בלי חותם נשמרה לפני
+// שהחותם נוסף, ולכן גם היא אינה תקפה.
 export function isAdviceCurrent(advice: AiAdvice, grinder?: Grinder): boolean {
   if (!advice.grinderScale) return false;
   if (!grinder) return true; // אין מול מה להשוות — לא מכריזים על שגיאה
@@ -13,13 +15,14 @@ export function isAdviceCurrent(advice: AiAdvice, grinder?: Grinder): boolean {
   return s.min === grinder.scaleMin && s.max === grinder.scaleMax && s.step === grinder.scaleStep;
 }
 
-// ===== ביקורת המלצות: המוח בודק את עצמו =====
+// ===== ביקורת המלצות: המנוע בודק את עצמו =====
 // כל שוט נושא את ההמלצה שניתנה עליו (aiAdvice). השוט הבא באותם
 // פולים+מטחנה מגלה אם ההמלצה יושמה — ואם היא עבדה.
 
 export interface AdviceOutcome {
   shotId: string; // השוט שעליו ניתנה ההמלצה
   nextShotId: string; // השוט שבו נבחנה
+  engineVersion: number | null; // null = המנוע הישן
   changeKind: AiAdvice['changeKind'];
   changeLabel: string;
   followed: boolean; // הפרמטרים של השוט הבא תואמים את היעדים
@@ -28,11 +31,16 @@ export interface AdviceOutcome {
   ratingTo: number;
 }
 
-// המלצות מדידות בלבד — prep/recipe לא ניתנות לשיפוט מהפרמטרים
-const MEASURABLE: AiAdvice['changeKind'][] = ['none', 'grind', 'yield', 'dose', 'temp'];
+// prep ו-recipe של המנוע הישן ו-repeat של החדש לא מבקשים שינוי שאפשר לבדוק
+const MEASURABLE: AiAdvice['changeKind'][] = ['none', 'grind', 'yield', 'dose', 'temp', 'stop', 'back'];
+// המלצות שהיעד שלהן הוא מספר על חוגת המטחנה
+const ON_THE_DIAL: AiAdvice['changeKind'][] = ['none', 'grind', 'back'];
+const DOSE_TOLERANCE = 0.3;
+const GRIND_TOLERANCE = 0.05;
+const EPS = 1e-6;
 
-// האם השוט הבא יישם את יעדי ההמלצה (עם סובלנות מדידה סבירה)
-export function isAdviceFollowed(advice: AiAdvice, next: Shot): boolean {
+// המלצות שנשמרו לפני המנוע החדש נשפטות בסובלנות שהייתה להן
+function followedOldAdvice(advice: AiAdvice, next: Shot): boolean {
   const t = advice.targets;
   switch (advice.changeKind) {
     case 'grind':
@@ -40,11 +48,10 @@ export function isAdviceFollowed(advice: AiAdvice, next: Shot): boolean {
     case 'yield':
       return Math.abs(next.yieldGrams - t.yieldGrams) <= 2;
     case 'dose':
-      return Math.abs(next.doseGrams - t.doseGrams) <= 0.3;
+      return Math.abs(next.doseGrams - t.doseGrams) <= DOSE_TOLERANCE;
     case 'temp':
       return t.machineTemp != null && next.machineTemp === t.machineTemp;
     case 'none':
-      // "אל תשנה דבר" — יושם אם באמת לא שונה דבר מהותי
       return (
         Math.abs(next.grindSetting - t.grindSetting) <= 0.01 &&
         Math.abs(next.doseGrams - t.doseGrams) <= 0.5 &&
@@ -55,80 +62,79 @@ export function isAdviceFollowed(advice: AiAdvice, next: Shot): boolean {
   }
 }
 
-// ביקורת על היסטוריה אחת (אותם פולים+מטחנה), ממוינת מהישן לחדש
-export function auditAdviceHistory(rawHistory: Shot[], grinder?: Grinder): AdviceOutcome[] {
-  // שוט פסול או חנוק לא שופט המלצה ולא נשפט בעצמו — אחרת שורה אחת
-  // מזוהמת הופכת המלצה טובה ל"נכשלה", וזה בדיוק מה שהמדד הזה מודד
-  const history = analyzable(rawHistory);
-  const out: AdviceOutcome[] = [];
-  for (let i = 0; i < history.length - 1; i++) {
-    const advice = history[i].aiAdvice;
-    if (!advice || !MEASURABLE.includes(advice.changeKind)) continue;
-    // פסילה מול סקאלה שהשתנתה — אבל רק להמלצות שתלויות בה.
-    // יעד הטחינה הוצמד לגבולות הסקאלה, ולכן הוא חסר משמעות אחרי שינוי
-    // (וגם 'none', שנמדדת בהשוואת דרגת הטחינה). המלצת Yield, מנה או
-    // טמפרטורה לא הושפעה מהסקאלה כלל, ואין סיבה לזרוק אותה.
-    const scaleDependent = advice.changeKind === 'grind' || advice.changeKind === 'none';
-    if (scaleDependent && !isAdviceCurrent(advice, grinder)) continue;
-    const next = history[i + 1];
-    if (!history[i].rating || !next.rating) continue;
-    const followed = isAdviceFollowed(advice, next);
-    const improved = advice.changeKind === 'none'
-      ? next.rating >= history[i].rating // "שמור על המתכון" מצליחה אם הרמה נשמרה
-      : next.rating > history[i].rating;
-    out.push({
-      shotId: history[i].id,
-      nextShotId: next.id,
-      changeKind: advice.changeKind,
-      changeLabel: advice.changeLabel,
-      followed,
-      improved,
-      ratingFrom: history[i].rating,
-      ratingTo: next.rating,
-    });
+// האם השוט הבא יישם את יעדי ההמלצה. null = אין איך לדעת
+export function isAdviceFollowed(advice: AiAdvice, shot: Shot, next: Shot): boolean | null {
+  if (!advice.engineVersion) return followedOldAdvice(advice, next);
+  const t = advice.targets;
+  // מהלך של עשירית לא נחשב מיושם כשלא זזו: הסובלנות היא שליש מהמהלך
+  const grindTolerance = Math.max(GRIND_TOLERANCE, Math.abs(t.grindSetting - shot.grindSetting) / 3);
+  const grind = Math.abs(next.grindSetting - t.grindSetting) <= grindTolerance + EPS;
+  const temp = next.machineTemp === t.machineTemp;
+  const stopped = measuredStop(next);
+  // הצעת עצירה לא נכנסת ליעדים עד שהיא מאושרת, ולכן נשפטת מול ההצעה עצמה
+  const stopTarget = advice.stopOffer?.to ?? t.stopGrams;
+  const stop = stopped === null || stopTarget == null
+    ? null : Math.abs(stopped - stopTarget) <= STOP_TOLERANCE + EPS;
+  switch (advice.changeKind) {
+    case 'grind': return grind;
+    case 'temp': return temp;
+    case 'back': return grind && temp;
+    case 'stop': return stop;
+    case 'none':
+      if (!grind || !temp || Math.abs(next.doseGrams - t.doseGrams) > DOSE_TOLERANCE + EPS) return false;
+      return stop;
+    default: return null;
   }
-  return out;
 }
 
-// ביקורת גלובלית: מקבץ לפי פולים+מטחנה.
-// grinders נדרש כדי לפסול המלצות שחושבו מול סקאלה שהשתנתה מאז.
-export function auditAllAdvice(shots: Shot[], grinders: Grinder[] = []): AdviceOutcome[] {
-  const byId = new Map(grinders.map((g) => [g.id, g]));
-  const groups = new Map<string, Shot[]>();
-  for (const s of shots) {
-    const k = `${s.beanId}|${s.grinderId}`;
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k)!.push(s);
-  }
-  const out: AdviceOutcome[] = [];
-  for (const g of groups.values()) {
-    g.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    out.push(...auditAdviceHistory(g, byId.get(g[0].grinderId)));
-  }
-  return out;
-}
-
-// התוצאה עבור שוט בודד ביומן: מה קרה להמלצה שניתנה עליו
-export function adviceOutcomeForShot(
-  shot: Shot,
-  advice: AiAdvice | null,
-  allShots: Shot[],
-): AdviceOutcome | null {
-  if (!advice || !MEASURABLE.includes(advice.changeKind) || !shot.rating) return null;
-  const next = analyzable(allShots)
-    .filter((s) => s.beanId === shot.beanId && s.grinderId === shot.grinderId && s.createdAt > shot.createdAt)
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
-  if (!next || !next.rating) return null;
-  const followed = isAdviceFollowed(advice, next);
-  const improved = advice.changeKind === 'none' ? next.rating >= shot.rating : next.rating > shot.rating;
+function judge(shot: Shot, advice: AiAdvice, next: Shot, grinder?: Grinder): AdviceOutcome | null {
+  if (!MEASURABLE.includes(advice.changeKind) || !shot.rating || !next.rating) return null;
+  // אחרי שינוי בסקאלה או במספור החוגה, מספר הטחינה שהומלץ כבר לא אומר דבר
+  if (ON_THE_DIAL.includes(advice.changeKind)
+    && (!isAdviceCurrent(advice, grinder)
+      || (grinder && !sameNumbering(grinder, shot.createdAt, next.createdAt)))) return null;
+  const followed = isAdviceFollowed(advice, shot, next);
+  if (followed === null) return null;
   return {
     shotId: shot.id,
     nextShotId: next.id,
+    engineVersion: advice.engineVersion ?? null,
     changeKind: advice.changeKind,
     changeLabel: advice.changeLabel,
     followed,
-    improved,
+    // "שמור על המתכון" מצליחה אם הרמה נשמרה
+    improved: advice.changeKind === 'none' ? next.rating >= shot.rating : next.rating > shot.rating,
     ratingFrom: shot.rating,
     ratingTo: next.rating,
   };
+}
+
+// ביקורת על היסטוריה אחת (אותם פולים+מטחנה), מהישן לחדש. שוט פסול או חנוק
+// לא שופט המלצה ולא נשפט בעצמו: שורה אחת כזו הופכת המלצה טובה ל"נכשלה"
+export function auditAdviceHistory(rawHistory: Shot[], grinder?: Grinder): AdviceOutcome[] {
+  const history = analyzable(rawHistory);
+  return history.slice(0, -1).flatMap((s, i) => {
+    const outcome = s.aiAdvice && judge(s, s.aiAdvice, history[i + 1], grinder);
+    return outcome ? [outcome] : [];
+  });
+}
+
+// כל ההמלצות שנשמרו, לפי פולים+מטחנה
+export function auditAllAdvice(shots: Shot[], grinders: Grinder[]): AdviceOutcome[] {
+  const byId = new Map(grinders.map((g) => [g.id, g]));
+  const groups = new Map<string, Shot[]>();
+  for (const s of [...shots].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    const k = `${s.beanId}|${s.grinderId}`;
+    groups.set(k, [...(groups.get(k) ?? []), s]);
+  }
+  return [...groups.values()].flatMap((g) => auditAdviceHistory(g, byId.get(g[0].grinderId)));
+}
+
+// התוצאה עבור שוט בודד ביומן: מה קרה להמלצה שניתנה עליו
+export function adviceOutcomeForShot(shot: Shot, allShots: Shot[], grinder?: Grinder): AdviceOutcome | null {
+  if (!shot.aiAdvice) return null;
+  const next = analyzable(allShots)
+    .filter((s) => s.beanId === shot.beanId && s.grinderId === shot.grinderId && s.createdAt > shot.createdAt)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+  return next ? judge(shot, shot.aiAdvice, next, grinder) : null;
 }

@@ -2,32 +2,48 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { shotRepo } from '../db/repositories';
-import { aiRecommend } from '../services/aiEngine';
-import { computeTargetWindow, makeWindowResolver, roastAgeAt, type TargetWindow, type WindowResolver } from '../services/targetWindow';
 import { adviceOutcomeForShot, isAdviceCurrent } from '../services/adviceAudit';
-import { computeAgingSlope, computeRepeatability } from '../services/aging';
-import {
-  shotRatio, shotFlowRate,
-  type AiAdvice, type Bag, type Bean, type DialInSession, type Grinder, type MachineTempSetting,
-  type QualityLevel, type Shot, type TasteTag,
+import { newestFirst } from '../services/coffee/consistency';
+import { sameNumbering } from '../services/coffee/grinderResponse';
+import { shotMetrics } from '../services/coffee/measurements';
+import { adviceForShot, nextShotRecommendation } from '../services/nextShot';
+import { checkShot, parseNumber } from '../services/shotForm';
+import type {
+  AiAdvice, Bag, Bean, DialInSession, FlowSeen, Grinder, MachineTempSetting,
+  QualityLevel, Shot, Strength, TasteTag, UserProfile,
 } from '../domain/types';
-import { Chips, EmptyState, Field, RatingPicker, ScreenSkeleton } from './components';
-import { QUALITY_LABELS, TASTE_LABELS, TEMP_LABELS, VS_PREVIOUS_LABELS, formatDateTime, ratingClass, shotWeights } from './labels';
+import { AdviceBasis } from './AdviceParts';
+import { ShotCheckMessages, StrengthAndFlow, WeightFields } from './ShotInputs';
+import { Chips, EmptyState, Field, RatingPicker, ScreenSkeleton, VsPreviousPicker } from './components';
+import { FLOW_LABELS, QUALITY_LABELS, STRENGTH_LABELS, TASTE_LABELS, TEMP_LABELS, VS_PREVIOUS_LABELS, confidenceText, formatDateTime, ratingClass, shotWeights } from './labels';
 import { BanIcon, BeanIcon, BrainIcon, ChevronDownIcon, EditIcon, JournalIcon, SaveIcon, ScaleIcon, SearchIcon, StarIcon, TargetIcon, TrashIcon, TrophyIcon, UndoIcon } from './icons';
 
 const TASTE_OPTIONS = (Object.entries(TASTE_LABELS) as [TasteTag, string][]).map(([value, label]) => ({ value, label }));
+
+// מה שנגזר מהמדידות. בלי משקל עצירה אין זרימה ואין טפטוף, ולא ממציאים אותם
+function metricsText(s: Shot): string {
+  const m = shotMetrics(s);
+  return [
+    m.ratio === null ? '' : `יחס 1:${m.ratio.toFixed(1)}`,
+    m.flow === null ? '' : `זרימה ${m.flow.toFixed(2)} גרם לשנייה`,
+    m.drip === null ? 'העצירה לא נמדדה' : `טפטוף ${m.drip.toFixed(1)} גרם`,
+    s.basketType, s.portafilterType,
+  ].filter(Boolean).join(' · ');
+}
+
 const QUALITY_OPTIONS = (Object.entries(QUALITY_LABELS) as [QualityLevel, string][]).map(([value, label]) => ({ value, label }));
 
 export function ShotsScreen() {
   const data = useLiveQuery(async () => {
-    const [shots, beans, grinders, bags, sessions] = await Promise.all([
+    const [shots, beans, grinders, bags, sessions, users] = await Promise.all([
       db.shots.orderBy('createdAt').reverse().toArray(),
       db.beans.toArray(),
       db.grinders.toArray(),
       db.bags.toArray(),
       db.dialInSessions.toArray(),
+      db.users.toArray(),
     ]);
-    return { shots, beans, grinders, bags, sessions };
+    return { shots, beans, grinders, bags, sessions, user: users[0] };
   });
 
   const [query, setQuery] = useState('');
@@ -91,12 +107,6 @@ export function ShotsScreen() {
     [data?.sessions],
   );
 
-  // חלון היעד לכל שוט — לשחזור המלצות היסטוריות לפי הקלייה שהייתה תקפה אז
-  const resolveWindow = useMemo(
-    () => makeWindowResolver(data?.beans ?? [], data?.bags ?? []),
-    [data?.beans, data?.bags],
-  );
-
   if (!data) return <ScreenSkeleton cards={4} tiles={0} />;
 
   const filtered = data.shots.filter((s) => {
@@ -133,7 +143,13 @@ export function ShotsScreen() {
   }
 
   if (editing) {
-    return <EditShotForm shot={editing} onClose={() => setEditing(null)} />;
+    const previous = data.shots.find((s) => s.bagId === editing.bagId && s.createdAt < editing.createdAt) ?? null;
+    return (
+      <EditShotForm
+        shot={editing} previous={previous} usualDose={data.user?.defaultDoseGrams ?? 16}
+        onClose={() => setEditing(null)}
+      />
+    );
   }
 
   return (
@@ -297,16 +313,18 @@ export function ShotsScreen() {
             {expanded === s.id && (
               <div className="shot-detail-in" style={{ padding: '4px 8px 12px' }}>
                 <p className="small" style={{ margin: '4px 0' }}>
-                  יחס 1:{shotRatio(s).toFixed(1)} · זרימה {shotFlowRate(s).toFixed(1)} גרם/שנייה
-                  {s.yieldStopGrams && s.yieldGrams > s.yieldStopGrams
-                    ? ` · טפטוף ${(s.yieldGrams - s.yieldStopGrams).toFixed(1)} גרם`
-                    : ''}
-                  {' · '}{s.basketType} · {s.portafilterType}
+                  {metricsText(s)}
                 </p>
                 {s.tasteTags.length > 0 && (
                   <p className="small" style={{ margin: '4px 0' }}>
                     טעמים: {s.tasteTags.map((t) => TASTE_LABELS[t]).join(', ')}
                     {s.tasteOther && ` (${s.tasteOther})`}
+                  </p>
+                )}
+                {(s.strength || s.flowSeen) && (
+                  <p className="small" style={{ margin: '4px 0' }}>
+                    {[s.strength ? `עוצמה: ${STRENGTH_LABELS[s.strength]}` : '',
+                      s.flowSeen ? `זרימה: ${FLOW_LABELS[s.flowSeen]}` : ''].filter(Boolean).join(' · ')}
                   </p>
                 )}
                 {s.vsPrevious && (
@@ -333,12 +351,12 @@ export function ShotsScreen() {
                 {(s.choked || s.excluded) && (
                   <p className="small" style={{ margin: '4px 0', color: 'var(--warn)' }}>
                     {s.choked
-                      ? 'המכונה נחנקה. השוט לא נכנס לאף חישוב — אבל דרגת הטחינה שלו מסמנת למוח את הקצה הדק של הפולים האלה.'
-                      : 'סומן כלא מייצג את הפולים האלה. לא נכנס לחלון היעד, להמלצה, למדידת ההזדקנות ולביקורת ההמלצות.'}
+                      ? 'המכונה נחנקה. השוט לא נכנס לאף חישוב — אבל דרגת הטחינה שלו מסמנת את הקצה הדק של הפולים האלה.'
+                      : 'סומן כלא מייצג את הפולים האלה. לא נכנס להמלצה, למדידת ההזדקנות ולביקורת ההמלצות.'}
                   </p>
                 )}
                 {s.notes && <p className="small muted" style={{ margin: '4px 0' }}>"{s.notes}"</p>}
-                <ShotAdviceBlock shot={s} shots={data.shots} grinders={data.grinders} resolveWindow={resolveWindow} bags={data.bags} sessions={data.sessions} beans={data.beans} />
+                <ShotAdviceBlock shot={s} {...data} />
                 <div className="btn-row">
                   <button
                     className="btn small secondary"
@@ -396,19 +414,24 @@ function ShotCompare({
   grinderName: (grinderId: string) => string;
   onClose: () => void;
 }) {
+  const ma = shotMetrics(a);
+  const mb = shotMetrics(b);
+  const num = (x: number | null, digits: number) => (x === null ? '—' : x.toFixed(digits));
   const rows: { label: string; va: string; vb: string }[] = [
     { label: 'פולים', va: beanName(a.beanId), vb: beanName(b.beanId) },
     { label: 'תאריך', va: formatDateTime(a.createdAt), vb: formatDateTime(b.createdAt) },
     { label: 'דירוג', va: `${a.rating}/10`, vb: `${b.rating}/10` },
     { label: 'מנה (גרם)', va: String(a.doseGrams), vb: String(b.doseGrams) },
+    { label: 'עצירה (גרם)', va: num(ma.stop, 1), vb: num(mb.stop, 1) },
     { label: 'סופי בכוס (גרם)', va: String(a.yieldGrams), vb: String(b.yieldGrams) },
-    { label: 'יחס', va: `1:${shotRatio(a).toFixed(1)}`, vb: `1:${shotRatio(b).toFixed(1)}` },
+    { label: 'יחס', va: ma.ratio === null ? '—' : `1:${ma.ratio.toFixed(1)}`, vb: mb.ratio === null ? '—' : `1:${mb.ratio.toFixed(1)}` },
     { label: 'זמן (שניות)', va: String(a.brewTimeSec), vb: String(b.brewTimeSec) },
-    { label: 'זרימה (גרם/שנ׳)', va: shotFlowRate(a).toFixed(1), vb: shotFlowRate(b).toFixed(1) },
+    { label: 'זרימה (גרם/שנ׳)', va: num(ma.flow, 2), vb: num(mb.flow, 2) },
     { label: 'טחינה', va: `${a.grindSetting} (${grinderName(a.grinderId)})`, vb: `${b.grindSetting} (${grinderName(b.grinderId)})` },
     { label: 'טמפרטורה', va: TEMP_LABELS[a.machineTemp], vb: TEMP_LABELS[b.machineTemp] },
     { label: 'סלסלה', va: a.basketType, vb: b.basketType },
     { label: 'טעמים', va: a.tasteTags.map((t) => TASTE_LABELS[t]).join(', ') || '—', vb: b.tasteTags.map((t) => TASTE_LABELS[t]).join(', ') || '—' },
+    { label: 'עוצמה', va: a.strength ? STRENGTH_LABELS[a.strength] : '—', vb: b.strength ? STRENGTH_LABELS[b.strength] : '—' },
   ];
   const better = a.rating === b.rating ? null : a.rating > b.rating ? 'a' : 'b';
   const diffStyle = { color: 'var(--accent-strong)', fontWeight: 700 } as const;
@@ -447,110 +470,44 @@ function ShotCompare({
   );
 }
 
-// ההמלצה שמוח ה-AI נתן על השוט: מהתיעוד שנשמר איתו, או שחזור
-// מהנתונים ההיסטוריים עבור שוטים שנשמרו לפני שהמוח נוסף.
-function reconstructAdvice(
-  shot: Shot, shots: Shot[], grinders: Grinder[], resolveWindow: WindowResolver, bags: Bag[],
-  dialIn?: { session: DialInSession; sessionShots: Shot[] },
-  // חלון יעד מפורש. resolveWindow נותן את החלון *המקצועי* לפי הקלייה —
-  // נכון לשיפוט שוט היסטורי, אבל לא למה שיקרה עכשיו: שם החלון מכויל
-  // מהשוטים של הפולים האלה, וזה החלון שמסך הבית ומסך השוט עובדים מולו.
-  windowOverride?: TargetWindow,
-): AiAdvice | null {
-  try {
-    const history = shots
-      .filter((x) => x.beanId === shot.beanId && x.grinderId === shot.grinderId && x.createdAt <= shot.createdAt)
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    if (!history.some((x) => x.id === shot.id)) history.push(shot);
-    const prevBeanShot = shots
-      .filter((x) => x.beanId === shot.beanId && x.createdAt < shot.createdAt)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-    return aiRecommend({
-      lastShot: shot,
-      beanShots: history,
-      grinder: grinders.find((g) => g.id === shot.grinderId),
-      grinderChanged: !!prevBeanShot && prevBeanShot.grinderId !== shot.grinderId,
-      dialIn,
-      // חלון היעד שהיה תקף לשוט הזה — לפי הקלייה וגיל הקלייה שלו
-      targetWindow: windowOverride ?? resolveWindow(shot),
-      // אותו מודל רעש-הכנה כמו במסך השוט — מדידה אחת, לא שתיים
-      prepSpread: (() => {
-        const bag = bags.find((b) => b.id === shot.bagId);
-        if (!bag) return null;
-        const bagShots = shots.filter((x) => x.bagId === shot.bagId && x.createdAt <= shot.createdAt);
-        return computeRepeatability(bagShots, [bag], computeAgingSlope(bagShots, [bag]));
-      })(),
-    });
-  } catch {
-    return null;
-  }
-}
-
-// חלון היעד "החי" — מכויל מהשוטים של אותם פולים על אותה מטחנה, בדיוק
-// כמו במסך הבית ובמסך השוט. בלעדיו היומן היה שופט את ההמלצה הבאה מול
-// החלון המקצועי בלבד ומגיע למסקנה אחרת מהבית על אותו שוט.
-function liveTargetWindow(shot: Shot, shots: Shot[], beans: Bean[], bags: Bag[]): TargetWindow | undefined {
-  const bean = beans.find((b) => b.id === shot.beanId);
-  if (!bean) return undefined;
-  const roastDate = bags.find((b) => b.id === shot.bagId)?.roastDate ?? null;
-  return computeTargetWindow({
-    roastLevel: bean.roastLevel,
-    roastAgeDays: roastAgeAt(roastDate, shot.createdAt),
-    beanShots: shots.filter((s) => s.beanId === shot.beanId && s.grinderId === shot.grinderId),
-  });
-}
-
-function ShotAdviceBlock({ shot, shots, grinders, resolveWindow, bags, sessions, beans }: {
-  shot: Shot; shots: Shot[]; grinders: Grinder[]; resolveWindow: WindowResolver; bags: Bag[];
-  sessions: DialInSession[]; beans: Bean[];
+// ההמלצה על השוט: בשוט האחרון של שקית פתוחה היא מחושבת עכשיו, כמו במסך
+// הבית. בכל שוט אחר היא תיעוד: מה שנאמר אז, או מה שהמנוע אומר על שוט שנשמר בלי המלצה.
+function ShotAdviceBlock({ shot, shots, beans, grinders, bags, sessions, user }: {
+  shot: Shot; shots: Shot[]; beans: Bean[]; grinders: Grinder[]; bags: Bag[];
+  sessions: DialInSession[]; user: UserProfile | undefined;
 }) {
   const grinder = grinders.find((g) => g.id === shot.grinderId);
+  const bean = beans.find((b) => b.id === shot.beanId);
+  const bag = bags.find((b) => b.id === shot.bagId);
+  const complete = user && bean && bag && grinder ? { user, bean, bag, bags, grinder } : null;
+  const newest = shots.filter((s) => s.bagId === shot.bagId && !s.excluded).sort(newestFirst)[0];
 
-  // ---- השוט האחרון בכיול פעיל הוא הווה, לא היסטוריה ----
-  // ההמלצה שנשמרה איתו היא צילום רגע: היא לא יודעת ששוט סומן כלא-מייצג
-  // מאז, שנוספה תגית טעם בעריכה, או שהמנוע עצמו התעדכן. עליו — ורק עליו —
-  // מחשבים מחדש, בדיוק כמו במסך הבית, כדי ששני המסכים לא יסתרו זה את זה.
-  // שוטים קודמים בסשן שומרים את מה שנאמר עליהם בזמנו: זה התיעוד.
-  const activeSession = shot.dialInSessionId
-    ? sessions.find((s) => s.id === shot.dialInSessionId && s.status === 'active')
-    : undefined;
-  const sessionShots = activeSession
-    ? shots
-        .filter((s) => s.dialInSessionId === activeSession.id)
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    : [];
-  const isLiveShot = !!activeSession && sessionShots[sessionShots.length - 1]?.id === shot.id;
-
-  // המלצה שנשמרה מול סקאלת מטחנה שהשתנתה מאז אינה תקפה — לא הטקסט
-  // ("הגעת לקצה הגס, 6") ולא היעד המספרי. במקרה כזה משחזרים מהנתונים
-  // הנוכחיים במקום להציג מספר שכבר לא קיים על המטחנה.
   const stored = shot.aiAdvice ?? null;
-  const live = isLiveShot && activeSession
-    ? reconstructAdvice(
-        shot, shots, grinders, resolveWindow, bags,
-        { session: activeSession, sessionShots },
-        // אותו חלון בדיוק שמסך הבית ומסך השוט מחשבים — מכויל מהפולים האלה
-        liveTargetWindow(shot, shots, beans, bags),
-      )
+  const live = complete && !complete.bag.finished && newest?.id === shot.id
+    ? nextShotRecommendation({ ...complete, shots, grinders, sessions, grinderId: shot.grinderId }).advice
     : null;
-  const advice = live
-    ?? (stored && isAdviceCurrent(stored, grinder)
-      ? stored
-      : reconstructAdvice(shot, shots, grinders, resolveWindow, bags));
+  const advice: AiAdvice | null = live ?? stored ?? (complete ? adviceForShot({ ...complete, shot, shots }) : null);
   if (!advice) return null;
 
-  // מה קרה להמלצה בשוט הבא — המוח בודק את עצמו
-  const outcome = adviceOutcomeForShot(shot, advice, shots);
+  const title = live ? 'ההמלצה לשוט הבא — מחושבת עכשיו'
+    : !stored ? 'מה שהמנוע אומר על השוט הזה (לא נשמרה המלצה)'
+      : stored.engineVersion ? 'מה שהומלץ אחרי השוט הזה' : 'מה שהומלץ אז, במנוע הקודם';
+  // מספר טחינה שנאמר לפני שינוי בסקאלה או במספור לא תואם את החוגה של היום
+  const dialChanged = !live && !!grinder
+    && ((!!advice.grinderScale && !isAdviceCurrent(advice, grinder)) || !sameNumbering(grinder, shot.createdAt));
+
+  // מה קרה להמלצה בשוט הבא. רק למה שבאמת נאמר, לא לחישוב בדיעבד
+  const outcome = live ? null : adviceOutcomeForShot(shot, shots, grinder);
   let outcomeLine: { text: string; color: string } | null = null;
   if (outcome) {
-    const delta = `${outcome.ratingFrom}→${outcome.ratingTo}`;
+    const delta = `מ-${outcome.ratingFrom} ל-${outcome.ratingTo}`;
     if (!outcome.followed) {
       outcomeLine = { text: `ההמלצה לא יושמה בשוט הבא (דירוג ${delta}).`, color: 'var(--text-muted)' };
     } else if (outcome.improved) {
       outcomeLine = {
         text: outcome.ratingTo > outcome.ratingFrom
           ? `✓ יישמת את ההמלצה — הדירוג עלה ${delta}.`
-          : `✓ יישמת את ההמלצה — הרמה נשמרה (${delta}).`,
+          : `✓ יישמת את ההמלצה — הרמה נשמרה (${outcome.ratingTo}).`,
         color: 'var(--good)',
       };
     } else {
@@ -561,16 +518,20 @@ function ShotAdviceBlock({ shot, shots, grinders, resolveWindow, bags, sessions,
   return (
     <div style={{ background: 'var(--bg-elevated)', borderRadius: 10, padding: '9px 12px', margin: '6px 0' }}>
       <div className="coach-label" style={{ marginBottom: 4 }}>
-        <BrainIcon size={15} />{' '}
-        {live
-          ? 'ההמלצה לשוט הבא — מחושבת עכשיו'
-          : `ההמלצה שקיבלת על השוט הזה${stored ? '' : ' (שחזור)'}`}
+        <BrainIcon size={15} /> {title}
       </div>
       <p className="small" style={{ margin: '3px 0' }}>{advice.diagnosis}</p>
       <p className="small" style={{ margin: '3px 0', fontWeight: 600 }}>
         {advice.changeKind === 'none' ? '✓ ' : '← '}{advice.instruction}
       </p>
-      <p className="muted small" style={{ margin: '3px 0' }}>רמת ביטחון: {advice.confidencePct}%</p>
+      {advice.engineVersion
+        ? <AdviceBasis advice={advice} />
+        : <p className="muted small" style={{ margin: '3px 0' }}>{confidenceText(advice)}</p>}
+      {dialChanged && (
+        <p className="muted small" style={{ margin: '3px 0' }}>
+          מספרי המטחנה השתנו מאז, ולכן מספר הטחינה כאן לא תואם את החוגה של היום.
+        </p>
+      )}
       {outcomeLine && (
         <p className="small" style={{ margin: '3px 0', color: outcomeLine.color, fontWeight: 600 }}>
           {outcomeLine.text}
@@ -580,9 +541,12 @@ function ShotAdviceBlock({ shot, shots, grinders, resolveWindow, bags, sessions,
   );
 }
 
-function EditShotForm({ shot, onClose }: { shot: Shot; onClose: () => void }) {
+function EditShotForm({ shot, previous, usualDose, onClose }: {
+  shot: Shot; previous: Shot | null; usualDose: number; onClose: () => void;
+}) {
   const [dose, setDose] = useState(String(shot.doseGrams));
   const [yieldStop, setYieldStop] = useState(shot.yieldStopGrams ? String(shot.yieldStopGrams) : '');
+  const [stopNotMeasured, setStopNotMeasured] = useState(!shot.yieldStopGrams);
   const [yieldG, setYieldG] = useState(String(shot.yieldGrams));
   const [time, setTime] = useState(String(shot.brewTimeSec));
   const [grind, setGrind] = useState(String(shot.grindSetting));
@@ -594,22 +558,66 @@ function EditShotForm({ shot, onClose }: { shot: Shot; onClose: () => void }) {
   const [body, setBody] = useState<QualityLevel | null>(shot.body);
   const [crema, setCrema] = useState<QualityLevel | null>(shot.crema);
   const [aftertaste, setAftertaste] = useState<QualityLevel | null>(shot.aftertaste);
+  const [strength, setStrength] = useState<Strength | null>(shot.strength ?? null);
+  const [flowSeen, setFlowSeen] = useState<FlowSeen | null>(shot.flowSeen ?? null);
+  const [vsPrevious, setVsPrevious] = useState(shot.vsPrevious ?? null);
   const [notes, setNotes] = useState(shot.notes);
   const [rating, setRating] = useState(shot.rating);
   const [choked, setChoked] = useState(!!shot.choked);
   const [excluded, setExcluded] = useState(!!shot.excluded);
+  const [seenWarnings, setSeenWarnings] = useState('');
+
+  const check = checkShot(
+    { dose, stop: yieldStop, stopNotMeasured, final: yieldG, time, grind },
+    { usualDose, rating, choked, excluded },
+  );
+  const asking = seenWarnings !== '' && seenWarnings === check.warnings.join('|');
+  // "מימי" נרשם היום בשאלת העוצמה, ומופיע רק בשוט ישן שכבר סומן בו
+  const tasteOptions = TASTE_OPTIONS.filter((o) => o.value !== 'watery' || shot.tasteTags.includes('watery'));
+
+  async function save() {
+    if (check.warnings.length > 0 && !asking) {
+      setSeenWarnings(check.warnings.join('|'));
+      return;
+    }
+    await shotRepo.put({
+      ...shot,
+      doseGrams: parseNumber(dose) ?? shot.doseGrams,
+      yieldStopGrams: stopNotMeasured ? null : parseNumber(yieldStop),
+      yieldGrams: parseNumber(yieldG) ?? shot.yieldGrams,
+      brewTimeSec: Math.round(parseNumber(time) ?? shot.brewTimeSec),
+      grindSetting: parseNumber(grind) ?? shot.grindSetting,
+      machineTemp: temp,
+      basketType,
+      portafilterType,
+      tasteTags,
+      tasteOther: tasteTags.includes('other') ? tasteOther : '',
+      body,
+      crema,
+      aftertaste,
+      strength,
+      flowSeen,
+      vsPrevious,
+      notes,
+      rating,
+      choked: choked || undefined,
+      excluded: excluded || undefined,
+      excludedReason: excluded ? (shot.excludedReason ?? 'סומן ביומן כלא מייצג') : undefined,
+    });
+    onClose();
+  }
 
   return (
     <div className="card">
       <h2><EditIcon size={20} /> עריכת שוט — {formatDateTime(shot.createdAt)}</h2>
-      <div className="field-row thirds">
-        <Field label="גרם נכנס"><input type="number" step="0.1" value={dose} onChange={(e) => setDose(e.target.value)} /></Field>
-        <Field label="עצירה בפועל (גרם)"><input type="number" step="0.1" placeholder="לא תועד" value={yieldStop} onChange={(e) => setYieldStop(e.target.value)} /></Field>
-        <Field label="סופי אחרי טפטוף"><input type="number" step="0.1" value={yieldG} onChange={(e) => setYieldG(e.target.value)} /></Field>
-      </div>
+      <WeightFields
+        dose={dose} onDose={setDose} stop={yieldStop} onStop={setYieldStop}
+        stopNotMeasured={stopNotMeasured} onStopNotMeasured={setStopNotMeasured}
+        final={yieldG} onFinal={setYieldG}
+      />
       <div className="field-row thirds">
         <Field label="זמן (שניות)"><input type="number" value={time} onChange={(e) => setTime(e.target.value)} /></Field>
-        <Field label="דרגת טחינה"><input type="number" step="0.5" value={grind} onChange={(e) => setGrind(e.target.value)} /></Field>
+        <Field label="דרגת טחינה"><input type="number" step="0.1" inputMode="decimal" value={grind} onChange={(e) => setGrind(e.target.value)} /></Field>
         <Field label="טמפרטורה">
           <select value={temp} onChange={(e) => setTemp(e.target.value as MachineTempSetting)}>
             {(Object.entries(TEMP_LABELS) as [MachineTempSetting, string][]).map(([v, l]) => (
@@ -638,7 +646,7 @@ function EditShotForm({ shot, onClose }: { shot: Shot; onClose: () => void }) {
       <h3>טעם</h3>
       <Chips
         groupLabel="טעם"
-        options={TASTE_OPTIONS} selected={tasteTags}
+        options={tasteOptions} selected={tasteTags}
         onToggle={(t) => setTasteTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]))}
       />
       {tasteTags.includes('other') && (
@@ -646,6 +654,9 @@ function EditShotForm({ shot, onClose }: { shot: Shot; onClose: () => void }) {
           <input aria-label="תיאור הטעם" placeholder="תאר את הטעם…" value={tasteOther} onChange={(e) => setTasteOther(e.target.value)} />
         </div>
       )}
+
+      <StrengthAndFlow strength={strength} onStrength={setStrength} flowSeen={flowSeen} onFlowSeen={setFlowSeen} />
+      <VsPreviousPicker value={vsPrevious} onChange={setVsPrevious} previous={previous} />
 
       <h3>Body</h3>
       <Chips groupLabel="גוף" multi={false} options={QUALITY_OPTIONS} selected={body ? [body] : []} onToggle={(v) => setBody(body === v ? null : v)} />
@@ -666,40 +677,19 @@ function EditShotForm({ shot, onClose }: { shot: Shot; onClose: () => void }) {
         <span>לא מייצג את הפולים — הוצא מכל חישוב</span>
       </label>
       <p className="muted small" style={{ marginTop: 4 }}>
-        שוט מסומן נשאר ביומן ונספר בצריכת השקית, אבל לא מכייל את חלון היעד, את ההמלצה
-        או את מדידת ההזדקנות.
+        שוט מסומן נשאר ביומן ונספר בצריכת השקית, אבל לא משפיע על ההמלצה
+        או על מדידת ההזדקנות.
       </p>
 
       <h3>דירוג</h3>
       <RatingPicker value={rating} onChange={setRating} />
+      <ShotCheckMessages check={check} asking={asking} />
       <div className="btn-row">
         <button className="btn secondary" onClick={onClose}>ביטול</button>
         <button
           className="btn" style={{ flex: 1 }}
-          onClick={async () => {
-            await shotRepo.put({
-              ...shot,
-              doseGrams: parseFloat(dose) || shot.doseGrams,
-              yieldStopGrams: yieldStop ? parseFloat(yieldStop) : null,
-              yieldGrams: parseFloat(yieldG) || shot.yieldGrams,
-              brewTimeSec: parseInt(time) || shot.brewTimeSec,
-              grindSetting: parseFloat(grind) || shot.grindSetting,
-              machineTemp: temp,
-              basketType,
-              portafilterType,
-              tasteTags,
-              tasteOther: tasteTags.includes('other') ? tasteOther : '',
-              body,
-              crema,
-              aftertaste,
-              notes,
-              rating,
-              choked: choked || undefined,
-              excluded: excluded || undefined,
-              excludedReason: excluded ? (shot.excludedReason ?? 'סומן ביומן כלא מייצג') : undefined,
-            });
-            onClose();
-          }}
+          disabled={check.missing.length > 0 || check.errors.length > 0}
+          onClick={save}
         >
           <SaveIcon size={18} /> שמירה
         </button>

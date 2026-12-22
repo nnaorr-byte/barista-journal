@@ -1,6 +1,8 @@
 import type {
   AiAdvice, FlowSeen, MachineTempSetting, QualityLevel, RoastLevel, Shot, Strength, TasteTag,
 } from '../domain/types';
+import { STOP_TOLERANCE } from '../services/coffee/consistency';
+import { measuredStop } from '../services/coffee/measurements';
 
 export const TASTE_LABELS: Record<TasteTag, string> = {
   sour: 'חמוץ',
@@ -90,10 +92,18 @@ export function dialInStepLine(shot: Shot): { input: string; next: string } {
   if (!t) return { input, next: '—' };
   const moves: string[] = [];
   if (Math.abs(t.grindSetting - shot.grindSetting) >= 0.01) moves.push(`טחינה ${t.grindSetting}`);
-  if (Math.abs(t.yieldGrams - shot.yieldGrams) >= 0.5) moves.push(`Yield ${t.yieldGrams}`);
+  // המנוע הישן כיוון לפי המשקל הסופי, החדש לפי נקודת העצירה
+  if (t.stopGrams == null) {
+    if (Math.abs(t.yieldGrams - shot.yieldGrams) >= 0.5) moves.push(`Yield ${t.yieldGrams}`);
+  } else {
+    const stop = measuredStop(shot);
+    if (stop !== null && Math.abs(t.stopGrams - stop) > STOP_TOLERANCE) moves.push(`עצירה ${t.stopGrams}`);
+    if (t.machineTemp && t.machineTemp !== shot.machineTemp) moves.push(`טמפרטורה ${TEMP_LABELS[t.machineTemp]}`);
+  }
   if (Math.abs(t.doseGrams - shot.doseGrams) >= 0.1) moves.push(`מנה ${t.doseGrams}`);
   if (moves.length === 0) {
-    return { input, next: shot.aiAdvice?.changeKind === 'prep' ? 'הכנה' : 'ללא שינוי' };
+    const kind = shot.aiAdvice?.changeKind;
+    return { input, next: kind === 'prep' ? 'הכנה' : kind === 'repeat' ? 'חזרה' : 'ללא שינוי' };
   }
   return { input, next: moves.join(' · ') };
 }

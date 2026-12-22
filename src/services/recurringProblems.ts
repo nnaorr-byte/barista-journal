@@ -96,9 +96,12 @@ function hasProblem(s: Shot, kind: ProblemKind): boolean {
   return tags.has(kind);
 }
 
-// שאלת העוצמה שלא נענתה אינה אומרת שהבעיה נפתרה
+// שוט חדש שלא נענתה בו שאלת החוזק נשמר עם null. בשוט ישן אין שדה בכלל,
+// ושם היעדר התגית "מימי" הוא התשובה
 function isUnanswered(s: Shot, kind: ProblemKind): boolean {
-  return (kind === 'strong' || kind === 'watery') && !s.strength && !s.tasteTags.includes('watery');
+  if (s.strength || s.tasteTags.includes('watery')) return false;
+  if (kind === 'strong') return true;
+  return kind === 'watery' && s.strength === null;
 }
 
 // מה שונה בין שני שוטים עוקבים

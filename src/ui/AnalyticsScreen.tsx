@@ -72,11 +72,16 @@ function GrindTimeHeatmap({ shots, grinder, user }: {
     const sec = comparableSec(s, refStop);
     return s.grindSetting > 0 && sec !== null ? [{ grindSetting: s.grindSetting, rating: s.rating, sec }] : [];
   });
-  if (withGrind.length < 4) return null;
-
-  const grindValues = [...new Set(withGrind.map((s) => s.grindSetting))].sort((a, b) => b - a);
-  if (grindValues.length < 2) return null;
   const { missing } = timedShots(shots.filter((s) => s.grindSetting > 0), refStop);
+  const grindValues = [...new Set(withGrind.map((s) => s.grindSetting))].sort((a, b) => b - a);
+  if (withGrind.length < 4 || grindValues.length < 2) {
+    return missing > 0 ? (
+      <div className="card">
+        <h2><FlameIcon size={20} /> מפת חום: טחינה × זמן</h2>
+        <p className="muted small">{untimedText(missing)}</p>
+      </div>
+    ) : null;
+  }
 
   const cells = grindValues.map((g) =>
     bands.map((b) => {
@@ -672,7 +677,9 @@ function AdviceReliabilityCard({ shots, grinders, scopeName = null }: {
       </p>
       {old.followed > 0 && (
         <p className="muted small" style={{ marginTop: 6 }}>
-          המנוע הקודם, לא נספר כאן: {old.improved} מתוך {changesText(old.followed)} שיישמת שיפרו.
+          המנוע הקודם, לא נספר כאן: {old.followed === 1
+            ? `השינוי היחיד שיישמת ${old.improved ? 'שיפר' : 'לא שיפר'}.`
+            : `${old.improved} מתוך ${changesText(old.followed)} שיישמת שיפרו.`}
         </p>
       )}
     </div>

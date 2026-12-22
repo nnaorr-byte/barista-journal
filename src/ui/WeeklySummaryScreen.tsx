@@ -48,6 +48,7 @@ export function WeeklySummaryScreen() {
   const wk = weeklySummary(shots, offset, makeInRange(user, beans, grinders, shots));
   const unmeasured = wk.count - wk.measurable;
   const refStop = user?.preferredStopGrams ?? DEFAULT_STOP_GRAMS;
+  const week = offset === 0 ? 'השבוע' : 'בשבוע ההוא';
   const diff = wk.avgRating !== null && wk.prevAvg !== null
     ? Math.round((wk.avgRating - wk.prevAvg) * 10) / 10
     : null;
@@ -74,7 +75,7 @@ export function WeeklySummaryScreen() {
   const pulseNote =
     wk.inTargetPct === null
       ? ''
-      : wk.inTargetPct >= 60 && wk.measurable * 2 >= wk.count
+      : wk.inTargetPct >= 60 && wk.inTargetCount * 2 > wk.count
         ? 'יד יציבה — רוב השוטים שלך נוחתים בול. זו הרמה של בריסטה עקבי.'
         : pulseDiff !== null && pulseDiff >= 10
           ? 'העקביות שלך בעלייה — ממשיכים באותה הכנה.'
@@ -164,19 +165,19 @@ export function WeeklySummaryScreen() {
           <h2><TargetIcon size={20} /> הדופק שלך</h2>
           {wk.inTargetPct === null ? (
             <p className="small" style={{ margin: 0 }}>
-              אי אפשר לשפוט את הזמן של השוטים השבוע, כי לא נרשם בהם משקל עצירה שאפשר להשוות.
+              אי אפשר לשפוט את הזמן של השוטים {week}. כדי להשוות צריך משקל עצירה קרוב ל-{refStop} גרם, בסלסלה שאינה מלחיצה.
             </p>
           ) : (
             <>
               <p className="small" style={{ margin: '2px 0 8px' }}>
-                <b>{wk.inTargetPct}%</b> מהשוטים שאפשר היה לשפוט השבוע היו בטווח היעד
+                <b>{wk.inTargetPct}%</b> מהשוטים שאפשר היה לשפוט {week} היו בטווח היעד
                 {' '}({wk.inTargetCount} מתוך {wk.measurable}): הזמן, מתוקן ל-{refStop} גרם, בטווח שלך עם סטייה של עד 2 שניות או בטווח של מתכון מאושר, <b>וגם</b> דירוג {TARGET_RATING}+.
                 {unmeasured > 0 && ` ${shotsText(unmeasured)} ${unmeasured === 1
                   ? 'לא נספר, כי אין איך להשוות את הזמן שלו.'
                   : 'לא נספרו, כי אין איך להשוות את הזמן שלהם.'}`}
                 {pulseDiff !== null && pulseDiff !== 0 && (
                   <b style={{ color: pulseDiff > 0 ? 'var(--good)' : 'var(--warn)' }}>
-                    {' '}{pulseDiff > 0 ? '‎↑' : '‎↓'}{Math.abs(pulseDiff)} נק' מול שבוע שעבר.
+                    {' '}{pulseDiff > 0 ? '‎↑' : '‎↓'}{Math.abs(pulseDiff)} נק' {offset === 0 ? 'מול שבוע שעבר' : 'מול השבוע שלפניו'}.
                   </b>
                 )}
               </p>

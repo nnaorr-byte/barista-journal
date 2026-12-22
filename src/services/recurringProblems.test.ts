@@ -27,16 +27,27 @@ describe('analyzeRecurringProblems', () => {
   it('does not call an unanswered strength question solved', () => {
     for (const [kind, strength] of [['strong', 'strong'], ['watery', 'thin']] as const) {
       const hit = { strength };
-      expect(attemptsOf([hit, {}, hit, {}, hit, {}, {}, {}], kind)).toEqual([]);
-      expect(attemptsOf([hit, { strength: 'right' }, hit, {}, hit, {}, {}, {}], kind)).toEqual([[1, 1]]);
+      const none = { strength: null };
+      expect(attemptsOf([hit, none, hit, none, hit, none, {}, {}], kind)).toEqual([]);
+      expect(attemptsOf([hit, { strength: 'right' }, hit, none, hit, none, {}, {}], kind)).toEqual([[1, 1]]);
     }
   });
   it('takes the old watery tag as an answer about strength', () => {
     const old = { tasteTags: ['watery' as const] };
-    expect(attemptsOf([{ strength: 'strong' }, old, { strength: 'strong' }, {}, { strength: 'strong' }, {}, {}, {}], 'strong'))
+    const none = { strength: null };
+    expect(attemptsOf([{ strength: 'strong' }, old, { strength: 'strong' }, none, { strength: 'strong' }, none, {}, {}], 'strong'))
       .toEqual([[1, 1]]);
-    expect(attemptsOf([{ strength: 'thin' }, old, {}, { strength: 'thin' }, {}, {}, {}, {}], 'watery'))
+    expect(attemptsOf([{ strength: 'thin' }, old, none, { strength: 'thin' }, none, {}, {}, {}], 'watery'))
       .toEqual([[1, 0]]);
+  });
+  it('takes a missing watery tag as the answer on a shot from before the question', () => {
+    const old = { tasteTags: ['watery' as const] };
+    expect(attemptsOf([old, {}, old, old, {}, {}, {}, {}], 'watery')).toEqual([[3, 2]]);
+  });
+  it('does not wait for a strength answer on other problems', () => {
+    const sour = { tasteTags: ['sour' as const] };
+    const none = { strength: null };
+    expect(attemptsOf([sour, none, sour, none, sour, none, {}, {}], 'sour')).toEqual([[3, 3]]);
   });
   it('counts strength also on a shot that is sour and bitter', () => {
     const both = { tasteTags: ['sour' as const, 'bitter' as const] };

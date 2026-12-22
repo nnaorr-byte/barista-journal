@@ -209,8 +209,15 @@ temperature, then an offered stop. Only a change that was actually followed coun
 tried.
 
 **Going back.** If a change was followed and the shot was marked worse than the
-previous one, return to the previous recipe. This applies only if the previous shot's
-flow was in range. A move that failed from the same settings is not suggested again.
+previous one, return to the previous recipe, unless the previous shot's flow is known to
+be out of range or its grind is inside the choke wall.
+
+**Moves that failed.** A grind, temperature or stop move is not suggested again from the
+same settings if the result was marked worse, or if it turned sour into bitter or bitter
+into sour. A stop move also counts as failed if it turned thin into strong or strong into
+thin. This rule belongs to the taste step. A shot outside the time range may still be
+sent the same way, because time has to be fixed first.
+
 If an accepted stop made it worse, the app offers the fixed stop back.
 
 **Without a usable time** (no stop weight, or a pressurized basket), at most two grind

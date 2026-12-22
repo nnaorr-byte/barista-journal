@@ -344,8 +344,9 @@ describe('grind moves without a usable time', () => {
     expect(move(bitter, 17, 16, 15)).toBe('temp');
     expect(move(bitter, 13, 14, 15)).toBe('grind');
     expect(move(sour, 17, 16, 15)).toBe('grind');
-    expect(move(sour, 13, 13, 14, 15)).toBe('grind'); // ההזזה האחרונה לא הייתה בטחינה
-    expect(move(sour, 13, 14, 14, 15)).toBe('grind');
+    // שינוי טמפרטורה או חזרה לא מאפסים את הספירה
+    expect(move(sour, 13, 13, 14, 15)).toBe('temp');
+    expect(move(sour, 13, 14, 14, 15)).toBe('temp');
   });
 });
 
@@ -356,15 +357,13 @@ describe('temperature', () => {
     expect(run(at(28, { ...bitter, machineTemp: 'low' })).change).toEqual({ kind: 'offer-stop', from: 28, to: 26 });
     expect(run(at(28, bitter)).change).toEqual({ kind: 'temp', from: 'medium', to: 'low' });
   });
-  it('reads the newest temperature change in a long history', () => {
+  it('counts temperature as moved when it is on that side of the oldest shot in the bag', () => {
     const med = { machineTemp: 'medium' as const };
     const low = { machineTemp: 'low' as const };
     const high = { machineTemp: 'high' as const };
-    // השינוי האחרון היה כלפי מעלה: כבר נוסה
-    expect(run(s, hist(med, low, med)).change.kind).toBe('offer-stop');
-    expect(run(s, hist(med, med, low, high)).change.kind).toBe('offer-stop');
-    // השינוי האחרון היה כלפי מטה, וישן ממנו כלפי מעלה
-    expect(run(s, hist(med, high, low)).change.kind).toBe('temp');
+    expect(run(s, hist(med, med, low)).change.kind).toBe('offer-stop');
+    expect(run(s, hist(high, low, med)).change.kind).toBe('temp');
+    expect(run(s, hist(low, med, high)).change.kind).toBe('temp');
   });
   it('does not repeat a temperature move that failed from these settings', () => {
     const h = (worse: Shot['vsPrevious'], from: Partial<Shot> = {}) =>
@@ -495,5 +494,197 @@ describe('gaps found by breaking the code', () => {
   it('counts sour and bitter as twice only when the previous shot was both', () => {
     const mixed = { tasteTags: ['sour' as const, 'bitter' as const] };
     expect(run(at(29, mixed), hist(sour)).reason).toBe('sour-and-bitter');
+  });
+});
+
+describe('loops found in review', () => {
+  const flat = { tasteTags: ['flat' as const] };
+  const mixed = { tasteTags: ['sour' as const, 'bitter' as const] };
+  const high = { machineTemp: 'high' as const };
+
+  it('does not repeat a grind move that turned sour into bitter or back', () => {
+    const h = (now: Shot, ...before: Partial<Shot>[]) => run(now, hist(...before)).change.kind;
+    expect(h(at(28, sour), { ...bitter, grindSetting: 14 }, sour)).toBe('temp');
+    expect(h(at(31, bitter), { ...sour, grindSetting: 16 }, bitter)).toBe('temp');
+    expect(h(at(28, sour), { ...sour, grindSetting: 14 }, sour)).toBe('grind');
+  });
+  it('does not repeat a temperature move that turned sour into bitter', () => {
+    expect(run(at(31, sour), hist({ ...bitter, ...high }, sour)).change.kind).toBe('offer-stop');
+    expect(run(at(31, sour), hist({ ...sour, ...high }, sour)).change.kind).toBe('temp');
+  });
+  it('does not offer a stop that already failed from these settings', () => {
+    const s = at(31, { ...sour, ...high });
+    const h = (to: Partial<Shot>, from: Partial<Shot> = {}) => run(s, hist(
+      { ...high, yieldStopGrams: 30, yieldGrams: 33.5, ...to }, { ...high, ...sour, ...from },
+    ));
+    expect(h(bitter)).toMatchObject({ change: { kind: 'repeat' }, reason: 'nothing-left' });
+    expect(h({ ...sour, vsPrevious: 'worse' }).reason).toBe('nothing-left');
+    expect(h(sour).change.kind).toBe('offer-stop');
+    expect(h({ ...bitter, grindSetting: 16 }).change.kind).toBe('offer-stop');
+    expect(h(bitter, { grindSetting: 16 }).change.kind).toBe('offer-stop');
+    expect(h({ ...bitter, yieldStopGrams: 31.5, yieldGrams: 35 }).change.kind).toBe('offer-stop');
+    expect(h(bitter, { yieldStopGrams: 26.5 }).change.kind).toBe('offer-stop');
+  });
+  it('never sends a coarser move into the choke wall', () => {
+    const d = run(at(19, { choked: true, grindSetting: 14 }), hist({ choked: true, grindSetting: 16 }));
+    expect(d.change).toMatchObject({ kind: 'grind', direction: 'coarser', to: 17, steps: 3 });
+  });
+  it('does not offer a stop in the wrong direction', () => {
+    const s = at(36, { ...sour, ...high, yieldStopGrams: 30, yieldGrams: 33.5 });
+    const d = decide({
+      shot: s, shots: [s], user: { ...user, preferredStopGrams: 26 }, grinder,
+      bean: { ...bean, acceptedStopGrams: 30 }, bag, bags: [bag],
+    });
+    expect(d).toMatchObject({ change: { kind: 'repeat' }, reason: 'nothing-left' });
+  });
+  it('goes back to a pressurized shot whatever its time', () => {
+    const s = at(28, { ...sour, vsPrevious: 'worse' });
+    const prev = { grindSetting: 17, brewTimeSec: 14, basketType: 'Pressurized' };
+    expect(run(s, hist(prev)).change.kind).toBe('go-back');
+  });
+  it('goes back only to the shot that vsPrevious was recorded against', () => {
+    const s = at(28, { ...sour, vsPrevious: 'worse' });
+    for (const between of [{ choked: true, grindSetting: 9 }, { excluded: true }, { grinderId: 'x' }]) {
+      expect(run(s, hist(between, { grindSetting: 17 })).change.kind).not.toBe('go-back');
+    }
+    expect(run(s, hist({ bagId: 'x' }, { grindSetting: 17 })).change.kind).toBe('go-back');
+  });
+  it('credits the learned grinder and the recipe only when they support the advice', () => {
+    const reason = (s: Shot, before: Shot[] = []) => run(s, [...learned4, ...before]).confidence.reason;
+    expect(reason(at(28, sour))).toBe('grinder-learned');
+    expect(reason(at(19, { choked: true }))).not.toBe('grinder-learned');
+    expect(reason(at(29, uneven), hist(uneven))).not.toBe('grinder-learned');
+    expect(reason(at(29, mixed), hist(mixed))).toBe('unclear-taste');
+    expect(reason(at(29, mixed))).toBe('unclear-taste');
+    const recipe = [10, 11].map((n) => shot(n, { ...good, bagId: 'x' }));
+    for (const s of [
+      at(29, { excluded: true }), at(19, { choked: true }), at(29, uneven),
+      at(29, { doseGrams: 17 }), at(29, { yieldStopGrams: 18, yieldGrams: 21 }),
+    ]) {
+      expect(run(s, recipe).confidence.reason).not.toBe('recipe');
+    }
+    expect(run(at(29, uneven), [...recipe, ...hist(uneven)]).confidence.reason).not.toBe('recipe');
+  });
+  it('names the pressurized basket', () => {
+    expect(run(at(29, { ...ok, basketType: 'Pressurized' })).confidence)
+      .toEqual({ level: 'low', reason: 'pressurized-basket' });
+  });
+  it('does not repeat a move that left the shot flat', () => {
+    const h = (after: Partial<Shot>) => run(at(28, flat), hist({ ...after, grindSetting: 14 }, flat));
+    expect(h(flat)).toMatchObject({ change: { kind: 'repeat' }, reason: 'not-sweet' });
+    expect(h(ok).change).toMatchObject({ kind: 'grind', direction: 'finer' });
+  });
+  it('allows cooler after coming back from a failed hotter shot', () => {
+    const before = hist({ ...sour, ...high, vsPrevious: 'worse' }, {});
+    expect(run(at(28, bitter), before).change).toEqual({ kind: 'temp', from: 'medium', to: 'low' });
+  });
+  it('does not offer the fixed stop back after a declined offer', () => {
+    const s = at(31, { ...bitter, vsPrevious: 'worse', yieldStopGrams: 30, yieldGrams: 33.5 });
+    const d = run(s, hist({}), { bean: { acceptedStopGrams: 30 }, bag: { stopOfferDeclined: true } });
+    expect(d.reason).toBe('bitter');
+  });
+});
+
+describe('edges of the review fixes', () => {
+  const flat = { tasteTags: ['flat' as const] };
+
+  it('gives no credit for a grinder that was not learned', () => {
+    expect(run(at(14)).confidence.reason).toBe('few-shots');
+  });
+  it('stops the blind count at a move in the opposite direction', () => {
+    const blind = { yieldStopGrams: null };
+    const d = run(at(29, { ...blind, ...sour, grindSetting: 14 }), hist({ grindSetting: 15 }, { grindSetting: 14 }, { grindSetting: 15 }));
+    expect(d.change.kind).toBe('grind');
+  });
+  it('matches a failed stop move up to exactly 1 g off', () => {
+    const high = { machineTemp: 'high' as const };
+    const before = hist(
+      { ...high, ...bitter, yieldStopGrams: 31, yieldGrams: 34.5 },
+      { ...high, ...sour, yieldStopGrams: 27 },
+    );
+    expect(run(at(31, { ...sour, ...high }), before).reason).toBe('nothing-left');
+  });
+  it('blocks only the flat move made from these settings in this direction', () => {
+    const h = (after: number, from: number) =>
+      run(at(28, flat), hist({ ...flat, grindSetting: after }, { ...flat, grindSetting: from })).change;
+    expect(h(14, 16)).toMatchObject({ kind: 'grind', direction: 'finer' });
+    expect(h(16, 15)).toMatchObject({ kind: 'grind', direction: 'finer' });
+  });
+});
+
+// ---- הולכים אחרי ההמלצות, שוט אחרי שוט ----
+describe('following the advice', () => {
+  const TEMP = ['low', 'medium', 'high'] as const;
+
+  // מכונה דטרמיניסטית: גס יותר = מהיר יותר. מעט מיצוי חמוץ, הרבה מר.
+  function follow(o: {
+    start: number; secPerStep: number; bestSec: number; marks: boolean; learned: boolean;
+  }) {
+    const journal: Shot[] = o.learned ? learnedAt(o.secPerStep) : [];
+    let grind = o.start;
+    let temp: Shot['machineTemp'] = 'medium';
+    let stop = 28;
+    let lastError: number | null = null;
+    let wall = -Infinity;
+    const settings: string[] = [];
+    let change = 'keep';
+    for (let n = 0; n < 20; n++) {
+      expect(grind).toBeGreaterThan(wall);
+      const sec = 29 - (grind - 15) * o.secPerStep;
+      const choked = sec > 55;
+      // שניות שוות ערך: מעלת חום ושני גרם בכוס מוסיפים מיצוי
+      const error = sec - o.bestSec + 3 * (TEMP.indexOf(temp) - 1) + 1.5 * (stop - 28);
+      const tag = error < -1.2 ? 'sour' : error > 1.2 ? 'bitter' : 'balanced';
+      const s = shot(10 + n, {
+        grindSetting: grind, machineTemp: temp, choked,
+        yieldStopGrams: stop, yieldGrams: stop + 3.5,
+        brewTimeSec: Math.round(Math.max(1, 6 + (sec - 6) * (stop / 28))),
+        tasteTags: [tag], rating: tag === 'balanced' ? 9 : 5,
+        vsPrevious: !o.marks || lastError === null ? null
+          : Math.abs(error) > lastError + 0.01 ? 'worse'
+            : Math.abs(error) < lastError - 0.01 ? 'better' : 'same',
+      });
+      if (choked) wall = Math.max(wall, grind);
+      lastError = Math.abs(error);
+      settings.push(`${grind}/${temp}/${stop}`);
+      const accepted = stop === 28 ? null : stop;
+      const d = run(s, journal, { bean: { acceptedStopGrams: accepted } });
+      journal.push(s);
+      change = d.change.kind;
+      grind = d.next.grind;
+      temp = d.next.temp;
+      stop = d.change.kind === 'offer-stop' ? d.change.to : d.next.stop;
+    }
+    return { settings, change };
+  }
+
+  // כמה פעמים אותו זוג מהלכים הפוכים, A אל B ו-B אל A, קרה
+  function worstPingPong(settings: string[]): number {
+    const moves = new Map<string, number>();
+    settings.slice(1).forEach((to, i) => {
+      if (to !== settings[i]) moves.set(`${settings[i]}>${to}`, (moves.get(`${settings[i]}>${to}`) ?? 0) + 1);
+    });
+    return Math.max(0, ...[...moves].map(([key, n]) =>
+      Math.min(n, moves.get(key.split('>').reverse().join('>')) ?? 0)));
+  }
+
+  it('never ping-pongs, never chokes twice and settles', () => {
+    const problems: string[] = [];
+    for (const start of [13, 17, 21, 6]) { // חמוץ/מר קרוב, מהיר מאוד וחנוק
+      for (const secPerStep of [2, 4, 5]) {
+        for (const bestSec of [29, 29 + secPerStep / 2, 27, 33]) {
+          for (const marks of [true, false]) {
+            for (const learned of [true, false]) {
+              const o = { start, secPerStep, bestSec, marks, learned };
+              const { settings, change } = follow(o);
+              const why = worstPingPong(settings) > 1 ? 'ping-pong'
+                : change !== 'keep' && change !== 'repeat' ? `ends with ${change}` : null;
+              if (why) problems.push(`${why} ${JSON.stringify(o)} ${settings.join(' ')}`);
+            }
+          }
+        }
+      }
+    }
+    expect(problems).toEqual([]);
   });
 });

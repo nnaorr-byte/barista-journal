@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { rateConfidence } from './confidence';
 
 const base = {
-  measured: true, unclearTaste: false, usesLearnedGrinder: false, hasRecipe: false, comparableShots: 1,
+  measured: true, unclearTaste: false, usesLearnedGrinder: false, hasRecipe: false, comparableShots: 1, pressurized: false,
 };
 
 it('rates confidence from evidence, with a reason', () => {
@@ -12,4 +12,6 @@ it('rates confidence from evidence, with a reason', () => {
   expect(rateConfidence({ ...base, usesLearnedGrinder: true })).toEqual({ level: 'high', reason: 'grinder-learned' });
   expect(rateConfidence({ ...base, hasRecipe: true, unclearTaste: true }).level).toBe('low');
   expect(rateConfidence({ ...base, hasRecipe: true, measured: false }).level).toBe('low');
+  expect(rateConfidence({ ...base, pressurized: true, measured: false, hasRecipe: true }))
+    .toEqual({ level: 'low', reason: 'pressurized-basket' });
 });

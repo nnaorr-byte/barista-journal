@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RoastLevel } from '../../domain/types';
 import { confirmedRecipe } from './consistency';
-import { targetFor, timerRange } from './target';
+import { targetFor, targetSettingsError, timerRange } from './target';
 import { bean, shot, user } from './testData';
 
 describe('targetFor', () => {
@@ -58,5 +58,16 @@ describe('targetFor', () => {
     expect(t).toMatchObject({ refStop: 28, stop: 30, minSec: 27, maxSec: 32 });
     expect(timerRange(t).min).toBeCloseTo(28.5);
     expect(timerRange(t).max).toBeCloseTo(33.86, 2);
+  });
+});
+
+describe('targetSettingsError', () => {
+  it('accepts the defaults and rejects what cannot work', () => {
+    expect(targetSettingsError(28, 27, 32)).toBeNull();
+    expect(targetSettingsError(0, 27, 32)).toContain('העצירה');
+    expect(targetSettingsError(null, 27, 32)).toContain('העצירה');
+    expect(targetSettingsError(28, null, 32)).toContain('הזמן');
+    expect(targetSettingsError(28, 32, 27)).toContain('המרבי');
+    expect(targetSettingsError(28, 30, 31)).toContain('המרבי');
   });
 });

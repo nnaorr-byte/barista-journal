@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { grindIncrement, learnGrinderResponse, sameNumbering } from './grinderResponse';
+import { dialJumps, grindIncrement, learnGrinderResponse, sameNumbering } from './grinderResponse';
 import { bag, grinder, learned4, shot } from './testData';
 
 const learn = (shots = learned4, g = grinder) => learnGrinderResponse(shots, g, [bag], 28);
@@ -156,5 +156,15 @@ describe('sameNumbering', () => {
   it('is always true for a grinder that was never renumbered', () => {
     expect(sameNumbering(grinder, before, after)).toBe(true);
     expect(sameNumbering(grinder, before)).toBe(true);
+  });
+});
+
+describe('dialJumps', () => {
+  it('lists jumps of 4 steps or more on this grinder, in time order', () => {
+    const shots = [shot(3, { grindSetting: 8 }), shot(1, { grindSetting: 0.4 }), shot(2, { grindSetting: 30, grinderId: 'x' }),
+      shot(4, { grindSetting: 9 })];
+    expect(dialJumps(shots, grinder)).toEqual([{ at: shot(3).createdAt, from: 0.4, to: 8 }]);
+    expect(dialJumps([shot(1, { grindSetting: 5 }), shot(2, { grindSetting: 7 })], { ...grinder, scaleStep: 0.5 })).toHaveLength(1);
+    expect(dialJumps([], grinder)).toEqual([]);
   });
 });

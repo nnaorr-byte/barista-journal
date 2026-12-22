@@ -58,3 +58,11 @@ export function timerRange(t: Target): { min: number; max: number } {
   const raw = (sec: number) => FIRST_DROPS_SEC + (sec - FIRST_DROPS_SEC) * (t.stop / t.refStop);
   return { min: raw(t.minSec), max: raw(t.maxSec) };
 }
+
+// בדיקת ההגדרות לפני שמירה. null = תקין
+export function targetSettingsError(stop: number | null, min: number | null, max: number | null): string | null {
+  if (stop === null || stop < 10 || stop > 60) return 'משקל העצירה צריך להיות בין 10 ל-60 גרם.';
+  if (min === null || max === null || min < 10 || max > 60) return 'הזמן צריך להיות בין 10 ל-60 שניות.';
+  if (max - min < 2) return 'הזמן המרבי צריך להיות גדול מהמזערי בשתי שניות לפחות.';
+  return null;
+}

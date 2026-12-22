@@ -76,3 +76,18 @@ export function learnGrinderResponse(
   const r = sxy / Math.sqrt(sxx * syy);
   return secPerStep >= MIN_SEC_PER_STEP && r <= -MIN_CORRELATION ? { secPerStep, shots: n } : null;
 }
+
+const JUMP_STEPS = 4;
+
+// שוטים שבהם דרגת הטחינה קפצה — מועמדים לרגע שבו השתנה המספור בחוגה
+export function dialJumps(shots: Shot[], grinder: Grinder): { at: string; from: number; to: number }[] {
+  const mine = shots
+    .filter((s) => s.grinderId === grinder.id)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return mine.flatMap((s, i) => {
+    const before = mine[i - 1];
+    return before && Math.abs(s.grindSetting - before.grindSetting) >= JUMP_STEPS * (grinder.scaleStep || 1) - EPS
+      ? [{ at: s.createdAt, from: before.grindSetting, to: s.grindSetting }]
+      : [];
+  });
+}

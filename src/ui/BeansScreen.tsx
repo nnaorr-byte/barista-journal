@@ -151,6 +151,15 @@ export function BeansScreen() {
             {/* סוג הקלייה — קובע מאיזה תאריך נספרת הטריות */}
             <RoastTypePicker bean={bean} />
 
+            {bean.acceptedStopGrams != null && (
+              <p className="small" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <span>עצירה מיוחדת לפולים האלה: {bean.acceptedStopGrams} גרם</span>
+                <button className="btn small secondary" onClick={() => beanRepo.put({ ...bean, acceptedStopGrams: null })}>
+                  חזור לעצירה הקבועה
+                </button>
+              </p>
+            )}
+
             {beanBags.map((bag) => {
               const usage = computeBagUsage(bag, shots);
               const fresh = computeFreshness(bag.roastDate, bag.openDate, bean.roastType);

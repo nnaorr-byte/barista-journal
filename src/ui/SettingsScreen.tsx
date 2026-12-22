@@ -2,12 +2,14 @@ import { useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { grinderRepo, machineRepo, maintenanceRepo, userRepo, wipeAllData } from '../db/repositories';
-import type { Grinder, GrinderType, Machine } from '../domain/types';
+import type { Grinder, GrinderType, Machine, Shot } from '../domain/types';
 import { seedIfEmpty } from '../db/database';
 import { MAINTENANCE_RULES, computeMaintenanceStatus } from '../services/maintenance';
 import { exportBackup, exportCsv, exportExcel, getLastBackupAt, restoreBackup, shareBackup } from '../services/importExport';
 import { createSnapshot, formatSize, listSnapshots, restoreSnapshot } from '../services/snapshots';
+import { dialJumps } from '../services/coffee/grinderResponse';
 import { ConfirmButton, Field } from './components';
+import { TargetSettings } from './TargetSettings';
 import { formatDate, formatDateTime } from './labels';
 import { ChartIcon, CheckIcon, ClipboardIcon, EditIcon, PackageIcon, PlusIcon, SaveIcon, SoapIcon, TimerIcon, ToolsIcon, TrashIcon, UserIcon, WarnIcon } from './icons';
 
@@ -64,8 +66,10 @@ export function SettingsScreen() {
         </div>
       </div>
 
+      <TargetSettings user={user} />
+
       {/* ציוד */}
-      <EquipmentCard machines={machines} grinders={grinders} userId={user.id} />
+      <EquipmentCard machines={machines} grinders={grinders} shots={shots} userId={user.id} />
 
 
       {/* תחזוקה */}
@@ -258,7 +262,8 @@ export function SettingsScreen() {
 }
 
 // ===== ניהול ציוד: מכונות ומטחנות =====
-function EquipmentCard({ machines, grinders, userId }: {
+function EquipmentCard({ machines, grinders, shots, userId }: {
+  shots: Shot[];
   machines: Machine[];
   grinders: Grinder[];
   userId: string;
@@ -353,6 +358,7 @@ function EquipmentCard({ machines, grinders, userId }: {
       {editingGrinder && (
         <GrinderForm
           initial={editingGrinder}
+          jumps={dialJumps(shots, editingGrinder)}
           onClose={() => setEditingGrinder(null)}
           onSave={async (fields) => {
             await grinderRepo.put({ ...editingGrinder, ...fields });
@@ -408,9 +414,10 @@ function MachineForm({ initial, onSave, onClose }: {
   );
 }
 
-function GrinderForm({ initial, onSave, onClose }: {
+function GrinderForm({ initial, jumps = [], onSave, onClose }: {
   initial?: Grinder;
-  onSave: (fields: { name: string; type: GrinderType; scaleMin: number; scaleMax: number; scaleStep: number }) => void;
+  jumps?: ReturnType<typeof dialJumps>;
+  onSave: (fields: Pick<Grinder, 'name' | 'type' | 'scaleMin' | 'scaleMax' | 'scaleStep' | 'dialResetAt'>) => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState(initial?.name ?? '');
@@ -418,6 +425,13 @@ function GrinderForm({ initial, onSave, onClose }: {
   const [scaleMin, setScaleMin] = useState(String(initial?.scaleMin ?? 0));
   const [scaleMax, setScaleMax] = useState(String(initial?.scaleMax ?? 40));
   const [scaleStep, setScaleStep] = useState(String(initial?.scaleStep ?? 1));
+  const [dialResetAt, setDialResetAt] = useState(initial?.dialResetAt ?? '');
+  const resetOptions = [
+    ...jumps.map((j) => ({ at: j.at, label: `${formatDateTime(j.at)} — מ-${j.from} ל-${j.to}` })),
+    // הרגע השמור נשאר ברשימה גם אם השוט שלו נערך או נמחק
+    ...(dialResetAt && !jumps.some((j) => j.at === dialResetAt)
+      ? [{ at: dialResetAt, label: formatDateTime(dialResetAt) }] : []),
+  ];
   return (
     <div style={{ background: 'var(--bg-elevated)', borderRadius: 12, padding: 12, margin: '8px 0' }}>
       <div className="field-row">
@@ -442,6 +456,19 @@ function GrinderForm({ initial, onSave, onClose }: {
           <input type="number" step="0.1" value={scaleStep} onChange={(e) => setScaleStep(e.target.value)} />
         </Field>
       </div>
+      {resetOptions.length > 0 && (
+        <>
+          <Field label="המספור בחוגה השתנה החל מהשוט">
+            <select value={dialResetAt} onChange={(e) => setDialResetAt(e.target.value)}>
+              <option value="">לא השתנה</option>
+              {resetOptions.map((o) => <option key={o.at} value={o.at}>{o.label}</option>)}
+            </select>
+          </Field>
+          <p className="muted small" style={{ marginTop: 0 }}>
+            בחר רק אם המספרים עצמם זזו (כיול או ניקוי), לא כשעברת לפולים אחרים. דרגות מלפני הרגע הזה לא יושוו לדרגות של היום.
+          </p>
+        </>
+      )}
       <div className="btn-row">
         <button className="btn small secondary" onClick={onClose}>ביטול</button>
         <button
@@ -451,6 +478,7 @@ function GrinderForm({ initial, onSave, onClose }: {
             scaleMin: parseFloat(scaleMin) || 0,
             scaleMax: parseFloat(scaleMax) || 40,
             scaleStep: parseFloat(scaleStep) || 1,
+            dialResetAt: dialResetAt || undefined,
           })}
         >
           <SaveIcon size={18} /> שמירה

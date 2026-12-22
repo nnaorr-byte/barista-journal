@@ -421,7 +421,8 @@ describe('the repository guard', () => {
 });
 
 // REPLAY_FILE=<נתיב לגיבוי> npm test -- replay
-// REPLAY_DIAL_RESET=<זמן ISO> מסמן מתי הוחלף המספור בחוגה, לכל המטחנות שביומן
+// REPLAY_DIAL_RESET=<זמן ISO> מסמן מתי הוחלף המספור בחוגה, לכל המטחנות שביומן.
+// לציין אזור זמן, למשל 2026-07-26T00:00:00+03:00; תאריך בלבד נקרא כחצות UTC
 // הגיבוי אישי והמאגר ציבורי, ולכן קובץ בתוך המאגר נדחה.
 const file = process.env.REPLAY_FILE;
 it.skipIf(!file)('replays a real backup', () => {

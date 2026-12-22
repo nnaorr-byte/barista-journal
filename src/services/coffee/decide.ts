@@ -177,7 +177,7 @@ export function decide(input: DecideInput): Decision {
 
   // ---- שלב 3: הזרימה ----
   const inFlow = (t: number) =>
-    t >= target.minSec - target.toleranceSec - EPS && t <= target.maxSec + target.toleranceSec + EPS;
+    t >= target.flowMinSec - EPS && t <= target.flowMaxSec + EPS;
 
   if (!isPressurized(shot.basketType) && comparable.status === 'not-comparable') {
     return finish({ kind: 'repeat' }, 'stop-far-off');

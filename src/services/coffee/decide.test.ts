@@ -103,7 +103,8 @@ describe('step 3: flow', () => {
     const recipe = [10, 11].map((n) => shot(n, { rating: 9, brewTimeSec: 24 }));
     expect(run(at(24, { tasteTags: ['balanced'] }), recipe).change.kind).toBe('keep');
     expect(run(at(32, { tasteTags: ['balanced'] }), recipe).change.kind).toBe('keep');
-    expect(run(at(32.1, { tasteTags: ['balanced'] }), recipe).reason).toBe('too-slow');
+    expect(run(at(34, { tasteTags: ['balanced'] }), recipe).change.kind).toBe('keep');
+    expect(run(at(34.1, { tasteTags: ['balanced'] }), recipe).reason).toBe('too-slow');
     expect(run(at(21, { tasteTags: ['balanced'] }), recipe).change.kind).toBe('keep');
     expect(run(at(20.9, { tasteTags: ['balanced'] }), recipe).reason).toBe('too-fast');
   });
@@ -778,23 +779,21 @@ describe('following the advice', () => {
     // חמוץ/מר קרוב, מהיר מאוד וחנוק
     expect(problemsOf(grid([13, 17, 21, 6], [2, 4, 5], [28, 27, 29, 26, 30]))).toEqual([]);
   });
-  // לולאה ידועה ופתוחה: מתכון ישן של 24 שניות, והטעם רוצה 33. שוט של 32.6 שניות
-  // איטי מדי, שלושה צעדים גסים אל זמן המתכון, ומשם הטעם חוזר ומדקק ב-0.3
-  const knownLoop = (o: Run) => o.recipeSec === 24 && o.bestSec === 33 && o.learned
-    && o.step === 0.5 && o.secPerStep === 2;
-
   it('holds with a confirmed recipe, on whole and on half steps', () => {
     // המתכון תואם למכונה, או איטי, מהיר או רחוק ממה שהיא נותנת היום
     const runs = grid([17, 21], [2, 5], [30]).flatMap((o) => [o.bestSec, 35, 24]
       .flatMap((recipeSec) => [1, 0.5].map((step) => ({ ...o, recipeSec, step }))));
-    expect(problemsOf(runs.filter((o) => !knownLoop(o)))).toEqual([]);
+    expect(problemsOf(runs)).toEqual([]);
   });
-  it('still loops on a stale 24 s recipe when the taste wants 33 s', () => {
+  // ידוע: מתכון של 29 שניות כשהכוס הטובה היא ב-24. הטחינה הולכת 15 ו-16 פעמיים,
+  // ואז עוברים לטמפרטורה ונרגעים. זה לא נגמר בלולאה, אבל זה חוזר על מהלך שנכשל
+  it('goes back and forth twice before settling, on a 29 s recipe and a 24 s cup', () => {
     const { settings } = follow({
-      start: 21, secPerStep: 2, bestSec: 33, marks: true, learned: true, body: 30, step: 0.5, recipeSec: 24,
+      start: 13, secPerStep: 5, bestSec: 24, marks: true, learned: false, body: 27, recipeSec: 29,
     });
-    const loop = [15.6, 15.3, 15, 14.7, 14.4, 14.1].map((g) => `${g}/medium/28`);
-    expect(settings.slice(-12)).toEqual([...loop.slice(4), ...loop, ...loop.slice(0, 4)]);
+    expect(settings.slice(0, 10).join(' ')).toBe('13/medium/28 15/medium/28 16/medium/28 15/medium/28 '
+      + '16/medium/28 15/medium/28 15/low/28 15/low/26 15/low/28 15/low/28');
+    expect(new Set(settings.slice(8))).toEqual(new Set(['15/low/28']));
   });
   it('holds on a grinder of 0.5 steps used in 0.1 moves', () => {
     const runs = grid([13, 21, 6, 15.6], [2, 5], [28, 30]).map((o) => ({ ...o, step: 0.5 }));
@@ -986,5 +985,24 @@ describe('twice in a row, on a shot that ran fast', () => {
   });
   it('repeats uneven flow on a shot under 6 s', () => {
     expect(run(at(5, uneven), hist(uneven)).change.kind).toBe('repeat');
+  });
+});
+
+describe('a recipe only widens the flow check', () => {
+  const recipe = (brewTimeSec: number) =>
+    [10, 11].map((n) => shot(n, { ...good, brewTimeSec, bagId: 'x' }));
+  const reason = (sec: number, recipeSec: number) => run(at(sec, ok), recipe(recipeSec)).reason;
+  it.each([[29, 25, 34], [24, 21, 34], [35, 25, 38]])('with a %i s recipe, %i–%i s pass', (r, lo, hi) => {
+    expect(reason(lo, r)).toBe('balanced');
+    expect(reason(hi, r)).toBe('balanced');
+    expect(reason(lo - 0.1, r)).toBe('too-fast');
+    expect(reason(hi + 0.1, r)).toBe('too-slow');
+  });
+  it('goes back to a shot that passes the widened check', () => {
+    const s = at(28, { ...sour, vsPrevious: 'worse' });
+    const back = (brewTimeSec: number) =>
+      run(s, [...recipe(29), shot(19, { grindSetting: 17, brewTimeSec })]).change.kind;
+    expect(back(34)).toBe('go-back');
+    expect(back(35)).not.toBe('go-back');
   });
 });

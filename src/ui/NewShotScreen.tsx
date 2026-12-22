@@ -96,6 +96,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   // כי דרגת הטחינה שלו היא המידע — הקצה הדק של הפולים האלה.
   const [choked, setChoked] = useState(false);
   const [grindSetting, setGrindSetting] = useState('');
+  // השקית והמטחנה שהטחינה שבשדה נרשמה בשבילן. null = הועתקה משוט אחר ולא הוקלדה
+  const grindForRef = useRef<{ bagId: string; grinderId: string } | null>(null);
   const [temp, setTemp] = useState<MachineTempSetting>('medium');
   // ברירת המחדל של נאור: סלסלת IMS מקצועית
   const [basketType, setBasketType] = useState('IMS/מקצועית');
@@ -153,6 +155,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   // מעבר שלב קדימה — נרשם בהיסטוריה
   function goStep(s: Step) {
     stepDirRef.current = 'fwd';
+    setRestoreWarning(null); // המשיכו הלאה, והאזהרה כבר לא רלוונטית
     history.pushState({ screen: 'new-shot', step: s }, '');
     setStep(s);
   }
@@ -198,6 +201,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
           setYieldStop(d.yieldStop ?? ''); setYieldGrams(d.yieldGrams ?? ''); setBrewTime(d.brewTime ?? '');
           setQuick(!!d.quick); setChoked(!!d.choked);
           setGrindSetting(d.grindSetting ?? ''); setTemp(d.temp ?? 'medium');
+          grindForRef.current = { bagId: d.bagId ?? '', grinderId: d.grinderId ?? '' }; // כאילו הוקלדה
           setBasketType(d.basketType ?? 'IMS/מקצועית'); setPortafilterType(d.portafilterType ?? 'Bottomless');
           setTasteTags(d.tasteTags ?? []); setTasteOther(d.tasteOther ?? '');
           setBody(d.body ?? null); setCrema(d.crema ?? null);
@@ -298,7 +302,9 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     : null;
 
   // מטחנה שנמחקה עדיין רשומה בשוט ישן — נופלים לברירת המחדל
-  const currentGrinderId = (selectedGrinder ?? grinders.find((g) => g.isDefault) ?? grinders[0])?.id;
+  const existingGrinderId = (id: string) =>
+    (grinders.find((g) => g.id === id) ?? grinders.find((g) => g.isDefault) ?? grinders[0])?.id;
+  const currentGrinderId = existingGrinderId(grinderId);
 
   function recommendationFor(bean: typeof selectedBean, bag: Bag | undefined, gId: string | undefined) {
     if (!bean || !bag || !user) return null;
@@ -318,6 +324,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     setGrinderId(s.grinderId);
     setDose(String(s.doseGrams));
     fillGrind(s.grindSetting, s.grinderId);
+    grindForRef.current = null;
     setTemp(s.machineTemp);
     setBasketType(s.basketType);
     setPortafilterType(s.portafilterType);
@@ -328,6 +335,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     const base = recommendationFor(selectedBean, selectedBag, recipeShot?.grinderId);
     if (!recipeShot || !base) return;
     applySettings(recipeShot);
+    // ייתכן שהשקית התחלפה, ואז "השוט הקודם" הוא שוט אחר
+    setVsPrevious(null);
     setRecommendation(repeatShot(recipeShot, base,
       `המתכון השמור שלך מ-${new Date(recipeShot.createdAt).toLocaleDateString('he-IL')} (דירוג ${recipeShot.rating}/10): אותה טחינה, מנה וטמפרטורה.`));
     goStep('brew');
@@ -375,7 +384,14 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     const rec = recommendationFor(selectedBean, selectedBag, currentGrinderId);
     if (!rec) return;
     setRecommendation(rec);
-    fillGrind(rec.grindSetting, currentGrinderId);
+    // טחינה שהוקלדה לשקית ולמטחנה האלה נשארת גם כשמבקשים את ההמלצה שוב
+    const keptFor = grindForRef.current;
+    const keep = grindSetting.trim() !== '' && keptFor?.bagId === bagId
+      && existingGrinderId(keptFor.grinderId) === currentGrinderId;
+    if (!keep) {
+      fillGrind(rec.grindSetting, currentGrinderId);
+      grindForRef.current = { bagId, grinderId };
+    }
     // ייתכן שהשקית התחלפה, ואז "השוט הקודם" הוא שוט אחר
     setVsPrevious(null);
     setTemp(rec.machineTemp);
@@ -802,7 +818,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
               <input type="number" inputMode="numeric" value={brewTime} onChange={(e) => setBrewTime(e.target.value)} />
             </Field>
             <Field label={`דרגת טחינה (${selectedGrinder?.name ?? 'מטחנה'})`}>
-              <input type="number" step="0.1" inputMode="decimal" placeholder={recommendation?.grindSetting != null ? `מומלץ ${recommendation.grindSetting}` : ''} value={grindSetting} onChange={(e) => setGrindSetting(e.target.value)} />
+              <input type="number" step="0.1" inputMode="decimal" placeholder={recommendation?.grindSetting != null ? `מומלץ ${recommendation.grindSetting}` : ''} value={grindSetting} onChange={(e) => { setGrindSetting(e.target.value); grindForRef.current = { bagId, grinderId }; }} />
             </Field>
             <Field label="טמפרטורת מכונה">
               <select value={temp} onChange={(e) => setTemp(e.target.value as MachineTempSetting)}>
@@ -1127,6 +1143,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
               onClick={() => {
                 // שוט נוסף עם אותם פולים — איפוס תוצאות בלבד
                 clearResults(); setQuick(false);
+                grindForRef.current = null; // הטחינה שבשדה שייכת לשוט שכבר נשמר
                 setAdvice(null); setMultiVarWarning(null); setSavedShot(null); setMarkedFavorite(false);
                 setBeanRecord(null); setThinking(false); setCelebrate(false);
                 setDialInSession(null); setDialInClosed(null); setCloseFailed(false);

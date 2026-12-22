@@ -4,6 +4,7 @@ import { db } from '../db/database';
 import { bagRepo, beanRepo } from '../db/repositories';
 import { computeBagUsage } from '../services/stats';
 import { computeFreshness, formatDeadline, resolveRoastType } from '../services/freshness';
+import { DEFAULT_STOP_GRAMS } from '../services/coffee/target';
 import type { Bag, Bean, RoastLevel, RoastType, Shot } from '../domain/types';
 import { ConfirmButton, CountUp, EmptyState, Field, ScreenSkeleton, StatTile, useRevealOnView } from './components';
 import { ROAST_LEVELS, formatDate, ratingClass } from './labels';
@@ -71,12 +72,13 @@ function FreshnessBar({ ageDays, scaleDays, clock }: {
 
 export function BeansScreen() {
   const data = useLiveQuery(async () => {
-    const [beans, bags, shots] = await Promise.all([
+    const [beans, bags, shots, users] = await Promise.all([
       db.beans.toArray(),
       db.bags.toArray(),
       db.shots.toArray(),
+      db.users.toArray(),
     ]);
-    return { beans, bags, shots };
+    return { beans, bags, shots, user: users[0] };
   });
 
   const [showForm, setShowForm] = useState(false);
@@ -85,7 +87,8 @@ export function BeansScreen() {
   const [farewellBagId, setFarewellBagId] = useState<string | null>(null);
 
   if (!data) return <ScreenSkeleton cards={3} tiles={0} />;
-  const { beans, bags, shots } = data;
+  const { beans, bags, shots, user } = data;
+  const fixedStop = user?.preferredStopGrams ?? DEFAULT_STOP_GRAMS;
 
   // סדר הרשימה: הפולים של השוט האחרון ראשונים. lastUsedAt נגזר מהשוטים
   // ולא נשמר כשדה — שדה מקביל היה יכול להיפרד מהאמת (מחיקת שוט, ייבוא
@@ -151,7 +154,8 @@ export function BeansScreen() {
             {/* סוג הקלייה — קובע מאיזה תאריך נספרת הטריות */}
             <RoastTypePicker bean={bean} />
 
-            {bean.acceptedStopGrams != null && (
+            {/* עצירה שאושרה וזהה לקבועה אינה מיוחדת, ואין לאן לחזור ממנה */}
+            {bean.acceptedStopGrams != null && bean.acceptedStopGrams !== fixedStop && (
               <p className="small" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 <span>עצירה מיוחדת לפולים האלה: {bean.acceptedStopGrams} גרם</span>
                 <button className="btn small secondary" onClick={() => beanRepo.put({ ...bean, acceptedStopGrams: null })}>

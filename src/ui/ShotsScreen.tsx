@@ -8,7 +8,7 @@ import { sameNumbering } from '../services/coffee/grinderResponse';
 import { shotMetrics } from '../services/coffee/measurements';
 import { adviceForShot, nextShotRecommendation } from '../services/nextShot';
 import { keepAdvice } from '../services/shotEdit';
-import { checkShot, parseNumber } from '../services/shotForm';
+import { checkShot, parseNumber, STOP_ABOVE_FINAL } from '../services/shotForm';
 import type {
   AiAdvice, Bag, Bean, DialInSession, FlowSeen, Grinder, MachineTempSetting,
   QualityLevel, Shot, Strength, TasteTag, UserProfile,
@@ -24,10 +24,12 @@ const TASTE_OPTIONS = (Object.entries(TASTE_LABELS) as [TasteTag, string][]).map
 // מה שנגזר מהמדידות. בלי משקל עצירה אין זרימה ואין טפטוף, ולא ממציאים אותם
 function metricsText(s: Shot): string {
   const m = shotMetrics(s);
+  const noDrip = (s.yieldStopGrams ?? 0) > s.yieldGrams
+    ? 'העצירה שנרשמה גבוהה מהמשקל הסופי' : 'העצירה לא נמדדה';
   return [
     m.ratio === null ? '' : `יחס 1:${m.ratio.toFixed(1)}`,
     m.flow === null ? '' : `זרימה ${m.flow.toFixed(2)} גרם לשנייה`,
-    m.drip === null ? 'העצירה לא נמדדה' : `טפטוף ${m.drip.toFixed(1)} גרם`,
+    m.drip === null ? noDrip : `טפטוף ${m.drip.toFixed(1)} גרם`,
     s.basketType, s.portafilterType,
   ].filter(Boolean).join(' · ');
 }
@@ -352,7 +354,7 @@ export function ShotsScreen() {
                 {(s.choked || s.excluded) && (
                   <p className="small" style={{ margin: '4px 0', color: 'var(--warn)' }}>
                     {s.choked
-                      ? 'המכונה נחנקה. השוט לא נכנס לאף חישוב — אבל דרגת הטחינה שלו מסמנת את הקצה הדק של הפולים האלה.'
+                      ? 'המכונה נחנקה. השוט לא נכנס לממוצעים ולמדידות, אבל דרגת הטחינה שלו מסמנת את הקצה הדק של הפולים האלה.'
                       : 'סומן כלא מייצג את הפולים האלה. לא נכנס להמלצה, למדידת ההזדקנות ולביקורת ההמלצות.'}
                   </p>
                 )}
@@ -587,6 +589,10 @@ function EditShotForm({ shot, previous, usualDose, onClose }: {
     { usualDose, rating, choked, excluded },
   );
   const asking = seenWarnings !== '' && seenWarnings === check.warnings.join('|');
+  // בשוט ישן עצירה מעל המשקל הסופי כבר שמורה כך. היא לא חוסמת עריכה שלא נוגעת במדידות
+  const sameNumbers = parseNumber(dose) === shot.doseGrams && parseNumber(yieldStop) === shot.yieldStopGrams
+    && parseNumber(yieldG) === shot.yieldGrams && parseNumber(time) === shot.brewTimeSec;
+  const blocking = sameNumbers ? check.errors.filter((e) => e !== STOP_ABOVE_FINAL) : check.errors;
   // "מימי" נרשם היום בשאלת העוצמה, ומופיע רק בשוט ישן שכבר סומן בו
   const tasteOptions = TASTE_OPTIONS.filter((o) => o.value !== 'watery' || shot.tasteTags.includes('watery'));
 
@@ -610,7 +616,8 @@ function EditShotForm({ shot, previous, usualDose, onClose }: {
       body,
       crema,
       aftertaste,
-      strength,
+      // בלי שדה = השאלה לא נשאלה. null = נשאלה ולא נענתה
+      strength: strength ?? (shot.strength === undefined ? undefined : null),
       flowSeen,
       vsPrevious,
       notes,
@@ -703,7 +710,7 @@ function EditShotForm({ shot, previous, usualDose, onClose }: {
         <button className="btn secondary" onClick={onClose}>ביטול</button>
         <button
           className="btn" style={{ flex: 1 }}
-          disabled={check.missing.length > 0 || check.errors.length > 0}
+          disabled={check.missing.length > 0 || blocking.length > 0}
           onClick={save}
         >
           <SaveIcon size={18} /> שמירה

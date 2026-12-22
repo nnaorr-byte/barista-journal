@@ -74,7 +74,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
         <h2><GearIcon size={20} /> ניתוח טחינה — {beanName}</h2>
         <p className="muted small" style={{ marginTop: 0 }}>
           {totalShots} שוטים ברי-ניתוח על {rows.length} דרגות טחינה: השוטים של הפולים האלה על המטחנה והמספור הנוכחיים.
-          רק {grinderName}, ורק במספור הנוכחי שלה. הזמן בטבלה הוא מה שנמדד בפועל, ממוצע כשיש כמה שוטים על אותה דרגה.
+          המטחנה: {grinderName}. הזמן בטבלה הוא מה שנמדד בפועל, ממוצע כשיש כמה שוטים על אותה דרגה.
         </p>
 
         <div style={{ overflowX: 'auto' }}>
@@ -120,7 +120,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
         </div>
         <p className="muted small" style={{ marginTop: 8 }}>
           המספר הקטן מתחת לזמן הוא הטווח בפועל — הכי מהיר עד הכי איטי על אותה דרגה.
-          "בטווח" = אחוז השוטים שהזמן שלהם היה בטווח שלך, עם מרווח של 2 שניות מסביב לטווח, וגם קיבלו 8+,
+          "בטווח" = אחוז השוטים שהזמן שלהם היה בטווח שלך, עם מרווח של 2 שניות מסביב לטווח (ורחב יותר כשמתכון מאושר של הפולים רחוק ממנו), וגם קיבלו 8+,
           מתוך השוטים שאפשר להשוות (מספרם בסוגריים).
         </p>
       </div>
@@ -130,11 +130,12 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
         <div className={`card${verdict.decisive ? ' accent' : ''}`}>
           <h2><TrophyIcon size={20} /> {verdict.decisive ? `הדרגה שעבדה: ${verdict.best}` : 'אין הכרעה בין הדרגות'}</h2>
           <div className="stat-grid cols-3">
-            <StatTile value={<CountUp value={verdict.best} />} label="מובילה מבין הדרגות עם 3 שוטים ומעלה" />
+            <StatTile value={<CountUp value={verdict.best} />} label="מובילה" />
             <StatTile value={<CountUp value={verdict.deltaRating} decimals={1} />} label={`פער מ-${verdict.other}`} />
             <StatTile value={<CountUp value={verdict.se} decimals={1} />} label="שגיאת המדידה" />
           </div>
           <p className="muted small" style={{ marginTop: 10 }}>
+            טחינה {verdict.best} מובילה מבין הדרגות עם 3 שוטים ומעלה.{' '}
             {verdict.decisive
               ? `הפער גדול מפי שניים משגיאת המדידה — הוא לא צירוף מקרים.`
               : `כדי להכריז על מנצחת צריך פער של לפחות ${verdict.needed.toFixed(2)} נקודות (פי שניים משגיאת המדידה) וגם 0.4 לפחות. כאן הוא ${verdict.deltaRating.toFixed(1)}.`}
@@ -179,7 +180,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
       {/* זמן החילוץ המנצח — משווה רצועות זמן לפי הדירוג שהן מייצרות */}
       {winningTime && (
         <div className={`card${winningTime.decisive ? ' accent' : ''}`}>
-          <h2><TimerIcon size={20} /> זמן החילוץ המנצח</h2>
+          <h2><TimerIcon size={20} /> {winningTime.decisive ? 'זמן החילוץ המנצח' : 'זמני חילוץ'}</h2>
           <p className="muted small" style={{ marginTop: 0 }}>הזמנים כאן מתוקנים לעצירה ב-{refStop} גרם.</p>
           <div className="stat-grid cols-3">
             {/* טווח = שני מספרים, ולכן שתי ספירות. הקו ביניהם נשאר במקומו */}
@@ -188,7 +189,13 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
               label="רצועת הזמן"
             />
             <StatTile value={<CountUp value={winningTime.best.avgRating} decimals={1} />} label="דירוג ממוצע" />
-            <StatTile value={<CountUp value={winningTime.best.grindMode} />} label="הטחינה שם" />
+            {/* בלי רוב לדרגה אחת, דרגה בודדת הייתה מטעה */}
+            <StatTile
+              value={winningTime.best.grindMajority
+                ? <CountUp value={winningTime.best.grindMode} />
+                : <><CountUp value={winningTime.best.grindMin} />–<CountUp value={winningTime.best.grindMax} /></>}
+              label="הטחינה שם"
+            />
           </div>
 
           {winningTime.bands.length > 1 && (

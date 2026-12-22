@@ -34,6 +34,8 @@ export function SettingsScreen() {
   const [pendingRestore, setPendingRestore] = useState<File | null>(null);
   // תמונת מצב שנבחרה לשחזור — אותו דפוס אישור
   const [pendingSnapshot, setPendingSnapshot] = useState<string | null>(null);
+  // שחזור פותח את הטופס מחדש: "נשמר" נאמר על הנתונים שהוחלפו
+  const [restores, setRestores] = useState(0);
 
   if (!data?.user) return null;
   const { user, machines, grinders, events, shots, beans, snapshots } = data;
@@ -66,7 +68,7 @@ export function SettingsScreen() {
         </div>
       </div>
 
-      <TargetSettings user={user} />
+      <TargetSettings key={restores} user={user} />
 
       {/* ציוד */}
       <EquipmentCard machines={machines} grinders={grinders} shots={shots} userId={user.id} />
@@ -155,6 +157,7 @@ export function SettingsScreen() {
                 className="btn small danger"
                 onClick={async () => {
                   const result = await restoreBackup(pendingRestore);
+                  if (result.ok) setRestores((n) => n + 1);
                   setMessage(result.ok ? 'הגיבוי שוחזר בהצלחה!' : (result.error ?? 'השחזור נכשל'));
                   setPendingRestore(null);
                 }}
@@ -207,6 +210,7 @@ export function SettingsScreen() {
                 className="btn small danger"
                 onClick={async () => {
                   const result = await restoreSnapshot(pendingSnapshot);
+                  if (result.ok) setRestores((n) => n + 1);
                   setMessage(result.ok ? 'הנתונים שוחזרו מתמונת המצב.' : (result.error ?? 'השחזור נכשל'));
                   setPendingSnapshot(null);
                 }}
@@ -317,7 +321,9 @@ function EquipmentCard({ machines, grinders, shots, userId }: {
           initial={editingMachine}
           onClose={() => setEditingMachine(null)}
           onSave={async (name, portafilters) => {
-            await machineRepo.put({ ...editingMachine, name, portafilterTypes: portafilters });
+            // הרשומה יכלה להשתנות או להימחק מאז שהטופס נפתח
+            const current = await db.machines.get(editingMachine.id);
+            if (current) await machineRepo.put({ ...current, name, portafilterTypes: portafilters });
             setEditingMachine(null);
           }}
         />
@@ -363,7 +369,9 @@ function EquipmentCard({ machines, grinders, shots, userId }: {
           jumps={dialJumps(shots, editingGrinder)}
           onClose={() => setEditingGrinder(null)}
           onSave={async (fields) => {
-            await grinderRepo.put({ ...editingGrinder, ...fields });
+            // הרשומה יכלה להשתנות או להימחק מאז שהטופס נפתח
+            const current = await db.grinders.get(editingGrinder.id);
+            if (current) await grinderRepo.put({ ...current, ...fields });
             setEditingGrinder(null);
           }}
         />

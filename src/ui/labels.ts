@@ -79,6 +79,8 @@ export function confidenceText(a: Pick<AiAdvice, 'confidenceLevel' | 'confidence
 
 export function recommendationConfidence(r: Pick<ShotRecommendation, 'confidence' | 'basedOnShots'>): string {
   if (r.confidence !== 'rules') {
+    // השוט הראשון של הפולים נחנק: יש המלצה, אבל אין שוט לספור
+    if (r.basedOnShots === 0) return confidenceText({ confidenceLevel: r.confidence });
     return `${confidenceText({ confidenceLevel: r.confidence })} · ${shotsText(r.basedOnShots)} בפולים האלה`;
   }
   return r.basedOnShots === 0
@@ -112,6 +114,8 @@ export function dialInStepLine(shot: Shot): { input: string; next: string } {
 
   const t = shot.aiAdvice?.targets;
   if (!t) return { input, next: '—' };
+  // היעדים נאמרו על המספרים שלפני העריכה, וההפרש מולם כבר לא אומר מה הומלץ
+  if (shot.aiAdvice?.editedAfter) return { input, next: 'השוט נערך אחרי ההמלצה' };
   const moves: string[] = [];
   if (Math.abs(t.grindSetting - shot.grindSetting) >= 0.01) moves.push(`טחינה ${t.grindSetting}`);
   // המנוע הישן כיוון לפי המשקל הסופי, החדש לפי נקודת העצירה

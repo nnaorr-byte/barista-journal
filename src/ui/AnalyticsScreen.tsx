@@ -942,7 +942,8 @@ export function AnalyticsScreen() {
         </div>
       )}
 
-      {/* ניתוח טחינה — מסונן לפולים שנבחרו, על פני כל השקיות שלהם */}
+      {/* ניתוח טחינה — הפולים שנבחרו מכל השקיות שלהם, אבל רק במטחנה ובמספור הנוכחיים.
+          הקשר בין הטחינה לזמן נלמד מכל הפולים, ולכן מועבר כל היומן */}
       {show('grind') && (
         <GrindAnalysisCard beanId={scopeId} shots={shots} bags={bags} beans={beans} grinders={grinders} user={user} />
       )}

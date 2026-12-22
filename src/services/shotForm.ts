@@ -30,6 +30,8 @@ const MISSING: Record<Exclude<InputError, 'stop-above-final'>, { field: keyof Sh
   'time-missing': { field: 'time', name: 'זמן חליטה' },
 };
 
+export const STOP_ABOVE_FINAL = 'המשקל בעצירה גבוה מהמשקל הסופי. אחרי העצירה הכוס רק מתמלאת.';
+
 const WARNING: Record<InputWarning, string> = {
   'drip-high': 'הטפטוף אחרי העצירה גדול מ-8 גרם',
   'time-short': 'הזמן קצר מ-8 שניות',
@@ -59,7 +61,7 @@ export function checkShot(
   }, p.usualDose);
   for (const e of result.errors) {
     if (e === 'stop-above-final') {
-      errors.push('המשקל בעצירה גבוה מהמשקל הסופי. אחרי העצירה הכוס רק מתמלאת.');
+      errors.push(STOP_ABOVE_FINAL);
       continue;
     }
     const { field, name } = MISSING[e];

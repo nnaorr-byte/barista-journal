@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Grinder, Shot } from '../domain/types';
 import { bag, bean, grinder, shot } from './coffee/testData';
 import {
-  checkShot, draftProblem, formDose, formGrinder, parseNumber, savedRecipe, type ShotFields,
+  checkShot, draftDose, draftProblem, formDose, formGrinder, parseNumber, savedRecipe, type ShotFields,
 } from './shotForm';
 
 const fields: ShotFields = { dose: '16', stop: '28', stopNotMeasured: false, final: '32', time: '29', grind: '9.5' };
@@ -51,6 +51,18 @@ describe('formDose', () => {
     expect(formDose(null, 17, 16)).toBe('17');
     expect(formDose(null, undefined, 18)).toBe('18');
     expect(formDose(null, undefined, undefined)).toBe('16');
+  });
+});
+
+describe('draftDose', () => {
+  it('only a typed or copied dose comes back from a draft', () => {
+    expect(draftDose({ dose: '17', doseTyped: true })).toBe('17');
+    expect(draftDose({ dose: '16', doseTyped: false })).toBeNull();
+    expect(formDose(draftDose({ dose: '16', doseTyped: false }), 17, 16)).toBe('17');
+  });
+  it('a draft from before the field counts as typed', () => {
+    expect(draftDose({ dose: '16' })).toBe('16');
+    expect(draftDose({})).toBeNull();
   });
 });
 

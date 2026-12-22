@@ -283,6 +283,8 @@ export interface ShotRecommendation {
   stopAtGrams: number | null; // איפה לעצור בפועל — לפי הטפטוף הנמדד/משוער
   brewTimeSecMin: number;
   brewTimeSecMax: number;
+  // הטווח נמתח לזמן של שוט טוב חריג. כאן השוט שבגללו, והטווח הרגיל
+  widenedBy?: { shotId: ID; min: number; max: number };
   ratio: number;
   grindSetting: number | null; // null אם אין היסטוריה למטחנה
   machineTemp: MachineTempSetting;

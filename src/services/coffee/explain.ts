@@ -94,6 +94,14 @@ function changeLabel(c: Change, d: Decision, shot: Shot): string {
 
 const PREP = 'לפני השוט: פזר היטב (WDT), יישר והדק ישר.';
 
+// השוט כבר הגיע לעצירה המוצעת או עבר אותה, ולכן אי אפשר להבטיח שהיא תתקן
+function reachedOffer(s: Shot, d: Decision): number | null {
+  const stop = measuredStop(s);
+  if (stop === null || d.change.kind !== 'offer-stop') return null;
+  const { from, to } = d.change;
+  return (stop - to) * Math.sign(to - from) >= -1e-6 ? stop : null;
+}
+
 type Texts = Record<Reason, (shot: Shot, d: Decision) => { why: string; extra?: string }>;
 
 const REASONS: Texts = {
@@ -144,8 +152,22 @@ const REASONS: Texts = {
   'not-sweet': () => ({ why: 'הטעם חסר מתיקות. זה סימן חלש, ולכן גם ההמלצה זהירה.' }),
   sour: () => ({ why: 'חמוץ: הקפה לא מוצה מספיק.' }),
   bitter: () => ({ why: 'מר או יבש: הקפה מוצה יותר מדי.' }),
-  thin: () => ({ why: 'הטעם מאוזן אבל דליל. פחות נוזל בכוס יחזק אותו בלי לגעת בטעם.' }),
-  strong: () => ({ why: 'הטעם מאוזן אבל חזק מדי. מעט יותר נוזל בכוס ירכך אותו בלי לגעת בטעם.' }),
+  thin: (s, d) => {
+    const stop = reachedOffer(s, d);
+    return {
+      why: stop === null
+        ? 'הטעם מאוזן אבל דליל. פחות נוזל בכוס יחזק אותו בלי לגעת בטעם.'
+        : `הטעם מאוזן אבל דליל, גם כשהשוט נעצר ב-${g(stop)} גרם.`,
+    };
+  },
+  strong: (s, d) => {
+    const stop = reachedOffer(s, d);
+    return {
+      why: stop === null
+        ? 'הטעם מאוזן אבל חזק מדי. מעט יותר נוזל בכוס ירכך אותו בלי לגעת בטעם.'
+        : `הטעם מאוזן אבל חזק מדי, גם כשהשוט נעצר ב-${g(stop)} גרם.`,
+    };
+  },
   balanced: (s, d) => ({
     why: timeAtStop(d, s) === null
       ? 'הטעם מאוזן. אין סיבה לשנות.'
@@ -171,7 +193,7 @@ function expected(d: Decision, grinder: Grinder, shot: Shot): string {
   const { target, grinder: learned } = d.basis;
   const cup = `בכוס בערך ${g(d.next.expectedFinal)} גרם${d.next.finalEstimated ? ' (הערכה)' : ''}`;
   const odd = goodTimeOutside(d, shot);
-  if (odd !== null) return `צפוי: בערך ${sec(odd)} שניות, כמו בשוט הזה, ${cup}.`;
+  if (odd !== null) return `צפוי: בערך ${sec(odd)} שניות עד ${g(target.stop)} גרם, כמו בשוט הזה, ${cup}.`;
   const t = timeAtStop(d, shot);
   if (d.change.kind === 'grind' && learned && t !== null && d.reason !== 'uneven-flow-twice') {
     const steps = (d.change.from - d.change.to) / (grinder.scaleStep || 1);

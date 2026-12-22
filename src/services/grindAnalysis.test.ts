@@ -89,7 +89,7 @@ describe('analyzeGrind', () => {
       ...same(1, count, { grindSetting: 15, brewTimeSec: 29, rating: 9 }),
       ...same(1 + count, count, { grindSetting: 14, brewTimeSec: 36, rating: other }),
     ])!;
-    const needed = 'כדי להכריז צריך פער של 1.14 לפחות.';
+    const needed = 'כדי להכריז צריך פער גדול מ-1.14.';
     expect(pair(8).winningTime?.needed).toBeCloseTo(1.1431, 4);
     const [open, decided] = [pair(8).conclusions[0], pair(7).conclusions[0]];
     expect(open).toContain(`הפער 1.0. ${needed}`);

@@ -561,7 +561,7 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
       <div className="card">
         <h2><TrendIcon size={20} /> הסטטיסטיקה שלי</h2>
         <div className="stat-grid cols-3">
-          <StatTile value={<CountUp value={insights.shotCount} />} label="שוטים סה״כ" />
+          <StatTile value={<CountUp value={shots.length} />} label="שוטים סה״כ" />
           <StatTile
             value={spread ? <CountUp value={spread.sdSec} decimals={1} prefix="±" /> : '—'}
             label="פיזור ההכנה (שנ׳)"

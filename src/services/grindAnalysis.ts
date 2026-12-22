@@ -398,7 +398,7 @@ function buildConclusions({
 }): string[] {
   const out: string[] = [];
   const at = `(זמן מתוקן ל-${refStop} גרם)`;
-  const needed = winningTime && `כדי להכריז צריך פער של ${winningTime.needed.toFixed(2)} לפחות.`;
+  const needed = winningTime && `כדי להכריז צריך פער גדול מ-${winningTime.needed.toFixed(2)}.`;
 
   if (winningTime) {
     const w = winningTime.best;

@@ -85,6 +85,12 @@ export function formDose(
   return typed ?? String(recommended ?? defaultDose ?? 16);
 }
 
+// המנה שחוזרת מטיוטה. מנה שלא נגעו בה תבוא שוב מההמלצה.
+// טיוטה ישנה בלי doseTyped נחשבת כאילו הוקלדה
+export function draftDose(d: { dose?: string; doseTyped?: boolean }): string | null {
+  return d.doseTyped === false ? null : d.dose ?? null;
+}
+
 // המטחנה שנבחרה, ובלעדיה זו של השוט האחרון, כמו במסך הבית. מטחנה שנמחקה לא נחשבת.
 // shots: מהחדש לישן
 export function formGrinder(chosenId: string, shots: Shot[], grinders: Grinder[]): Grinder | undefined {

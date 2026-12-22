@@ -218,14 +218,14 @@ describe('explain: a good shot and its own time and stop', () => {
   });
   it('expects the time of the shot itself when that time is outside the range', () => {
     const cup = 'בכוס בערך 31.5 גרם (הערכה).';
-    expect(run({ ...good, brewTimeSec: 21 }).advice.expectedResult).toBe(`צפוי: בערך 21 שניות, כמו בשוט הזה, ${cup}`);
+    expect(run({ ...good, brewTimeSec: 21 }).advice.expectedResult).toBe(`צפוי: בערך 21 שניות עד 28 גרם, כמו בשוט הזה, ${cup}`);
     expect(run({ ...good, brewTimeSec: 29 }).advice.expectedResult).toBe(`המטרה: 27–32 שניות עד 28 גרם, ${cup}`);
     // רק שוט טוב מתיר זמן חריג
     expect(run({ ...balanced, brewTimeSec: 26 }).advice.expectedResult).toContain('27–32');
   });
   it('gives the expected time at the stop of the beans, not of the shot', () => {
     expect(run({ ...good, brewTimeSec: 21 }, [], { acceptedStopGrams: 26 }).advice.expectedResult)
-      .toMatch(/^צפוי: בערך 20 שניות, כמו בשוט הזה, /);
+      .toMatch(/^צפוי: בערך 20 שניות עד 26 גרם, כמו בשוט הזה, /);
   });
   it('compares the time as it is shown, so the text never contradicts the range', () => {
     // 28 שניות ל-29.5 גרם הן 26.9 ל-28 גרם, ומוצגות כ-27
@@ -239,6 +239,24 @@ describe('explain: a good shot and its own time and stop', () => {
     expect(label({ yieldStopGrams: 29 })).toBe('שמור על המתכון');
     expect(label({}, { acceptedStopGrams: 26 })).toBe('שמור על ההגדרות');
     expect(label({ yieldStopGrams: null })).toBe('שמור על ההגדרות');
+  });
+});
+
+describe('explain: too strong or too thin', () => {
+  const why = (strength: 'thin' | 'strong', yieldStopGrams: number) => {
+    const { decision, advice } = run({ ...balanced, strength, yieldStopGrams, yieldGrams: yieldStopGrams + 3.5 });
+    expect(decision.reason).toBe(strength);
+    return advice.diagnosis;
+  };
+  it('does not promise that the offered stop helps when the shot already reached it', () => {
+    expect(why('strong', 30)).toBe('הטעם מאוזן אבל חזק מדי, גם כשהשוט נעצר ב-30 גרם.');
+    expect(why('strong', 31)).toBe('הטעם מאוזן אבל חזק מדי, גם כשהשוט נעצר ב-31 גרם.');
+    expect(why('thin', 26)).toBe('הטעם מאוזן אבל דליל, גם כשהשוט נעצר ב-26 גרם.');
+    expect(why('thin', 25)).toBe('הטעם מאוזן אבל דליל, גם כשהשוט נעצר ב-25 גרם.');
+  });
+  it('explains the direction when the shot did not reach the offered stop', () => {
+    for (const stop of [28, 29]) expect(why('strong', stop)).toContain('מעט יותר נוזל');
+    for (const stop of [28, 27]) expect(why('thin', stop)).toContain('פחות נוזל');
   });
 });
 

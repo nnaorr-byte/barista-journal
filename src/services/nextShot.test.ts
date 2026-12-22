@@ -156,6 +156,18 @@ describe('repeatShot', () => {
   });
 });
 
+describe('repeatShot after a good shot outside the range', () => {
+  const judged = shot(5, { rating: 9, tasteTags: ['balanced'], brewTimeSec: 21, grindSetting: 17 });
+  const range = (s: Shot) => {
+    const { brewTimeSecMin, brewTimeSecMax } = repeatShot(s, next([shot(1), judged]).recommendation, 'x');
+    return [brewTimeSecMin, brewTimeSecMax];
+  };
+  it('keeps the wider range only for that shot itself', () => {
+    expect(range(judged)).toEqual([21, 32]);
+    expect(range(shot(1))).toEqual([27, 32]);
+  });
+});
+
 describe('adviceForShot', () => {
   it('uses only what the journal held at that moment', () => {
     const first = shot(1, { brewTimeSec: 40 });

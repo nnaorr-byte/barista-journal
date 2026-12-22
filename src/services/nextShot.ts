@@ -3,7 +3,7 @@ import type {
 } from '../domain/types';
 import { beanNotes } from './beanNotes';
 import { newestFirst } from './coffee/consistency';
-import { decide, type DecideInput } from './coffee/decide';
+import { decide, type DecideInput, type Decision } from './coffee/decide';
 import { dialInState, sessionRecipe } from './coffee/dialIn';
 import { explain, goodTimeOutside, rangeText, TEMP } from './coffee/explain';
 import { sameNumbering } from './coffee/grinderResponse';
@@ -52,12 +52,23 @@ function startText(start: StartRecipe, beanSeen: boolean): string {
   return 'אין על המטחנה הזו שוט שאפשר להתחיל ממנו. התחל מאמצע הסקאלה, והזמן של השוט הראשון יכוון.';
 }
 
-// odd: זמן של שוט טוב מחוץ לטווח. הטווח נמתח אליו, כדי שהטיימר לא יסתור את "אל תשנה דבר"
-function range(t: Target, odd: number | null = null): Pick<ShotRecommendation, 'brewTimeSecMin' | 'brewTimeSecMax'> {
+function range(t: Target): Pick<ShotRecommendation, 'brewTimeSecMin' | 'brewTimeSecMax'> {
   const r = timerRange(t);
+  return { brewTimeSecMin: Math.round(r.min), brewTimeSecMax: Math.round(r.max) };
+}
+
+// הטווח נמתח לזמן של שוט טוב שיצא ממנו, כדי שהטיימר לא יסתור את "אל תשנה דבר"
+function rangeAfter(
+  decision: Decision, judged: Shot,
+): Pick<ShotRecommendation, 'brewTimeSecMin' | 'brewTimeSecMax' | 'widenedBy'> {
+  const usual = range(decision.basis.target);
+  const odd = goodTimeOutside(decision, judged);
+  if (odd === null) return usual;
+  const { brewTimeSecMin: min, brewTimeSecMax: max } = usual;
   return {
-    brewTimeSecMin: Math.round(Math.min(r.min, odd ?? r.min)),
-    brewTimeSecMax: Math.round(Math.max(r.max, odd ?? r.max)),
+    brewTimeSecMin: Math.min(min, Math.round(odd)),
+    brewTimeSecMax: Math.max(max, Math.round(odd)),
+    widenedBy: { shotId: judged.id, min, max },
   };
 }
 
@@ -142,7 +153,7 @@ export function nextShotRecommendation(p: {
       doseGrams: next.dose,
       yieldGrams: next.expectedFinal,
       stopAtGrams: next.stop,
-      ...range(decision.basis.target, goodTimeOutside(decision, judged)),
+      ...rangeAfter(decision, judged),
       ratio: next.dose > 0 ? round1(next.expectedFinal / next.dose) : 0,
       grindSetting: next.grind,
       machineTemp: next.temp,
@@ -162,10 +173,13 @@ export function adviceForShot(p: DecideInput): AiAdvice {
 }
 
 // חזרה על הגדרות של שוט קיים (שוט מהיר, מתכון שמור). העצירה והטווח נשארים
-// הרגילים: זמן של שוט אחד אינו יעד
+// הרגילים: זמן של שוט אחד אינו יעד. טווח שנמתח שייך רק לשוט שמתח אותו
 export function repeatShot(shot: Shot, base: ShotRecommendation, reason: string): ShotRecommendation {
+  const { widenedBy } = base;
   return {
     ...base,
+    ...(widenedBy && widenedBy.shotId !== shot.id
+      ? { brewTimeSecMin: widenedBy.min, brewTimeSecMax: widenedBy.max, widenedBy: undefined } : {}),
     doseGrams: shot.doseGrams,
     ratio: shot.doseGrams > 0 ? round1(base.yieldGrams / shot.doseGrams) : base.ratio,
     grindSetting: shot.grindSetting,

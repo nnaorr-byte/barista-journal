@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { bagRepo, dialInRepo, shotRepo } from '../db/repositories';
 import { nextShotRecommendation, repeatShot } from '../services/nextShot';
-import { checkShot, draftProblem, formDose, formGrinder, parseNumber, savedRecipe } from '../services/shotForm';
+import { checkShot, draftDose, draftProblem, formDose, formGrinder, parseNumber, savedRecipe } from '../services/shotForm';
 import { isPressurized, shotMetrics } from '../services/coffee/measurements';
 import { sessionRecipe, shotToKeep } from '../services/coffee/dialIn';
 import { KEEP_RECIPE } from '../services/coffee/explain';
@@ -206,7 +206,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
         const d = JSON.parse(raw);
         if (d.savedAt && Date.now() - d.savedAt < DRAFT_MAX_AGE_MS && d.beanId) {
           setBeanId(d.beanId); setBagId(d.bagId ?? ''); setGrinderId(d.grinderId ?? '');
-          setTypedDose(d.dose ?? null); setRecommendation(d.recommendation ?? null);
+          setTypedDose(draftDose(d)); setRecommendation(d.recommendation ?? null);
           setYieldStop(d.yieldStop ?? ''); setYieldGrams(d.yieldGrams ?? ''); setBrewTime(d.brewTime ?? '');
           setQuick(!!d.quick); setChoked(!!d.choked);
           setGrindSetting(d.grindSetting ?? ''); setTemp(d.temp ?? 'medium');
@@ -242,7 +242,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
       return;
     }
     localStorage.setItem(DRAFT_KEY, JSON.stringify({
-      savedAt: Date.now(), step, beanId, bagId, grinderId, dose, recommendation,
+      savedAt: Date.now(), step, beanId, bagId, grinderId, dose, doseTyped: typedDose !== null, recommendation,
       yieldStop, yieldGrams, brewTime, quick, choked, grindSetting, temp, basketType,
       portafilterType, tasteTags, tasteOther, body, crema, aftertaste, notes, rating, vsPrevious,
       stopNotMeasured, strength, flowSeen,

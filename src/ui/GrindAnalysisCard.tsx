@@ -68,7 +68,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
       + ` · דירוג ${shot.rating}`,
   }));
 
-  const neededText = winningTime && `כדי להכריז צריך פער של ${winningTime.needed.toFixed(2)} לפחות.`;
+  const neededText = winningTime && `כדי להכריז צריך פער גדול מ-${winningTime.needed.toFixed(2)}.`;
 
   return (
     <>

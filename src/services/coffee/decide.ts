@@ -94,8 +94,9 @@ export function decide(input: DecideInput): Decision {
   const drip = typicalDrip([...prior, shot], shot.machineId, shot.basketType);
   const baseDose = recipe?.dose
     ?? (inBag.length >= 3 ? median(inBag.slice(0, 5).map((s) => s.doseGrams)) : user.defaultDoseGrams);
-  // על שוט טוב נאמר "להשאיר", ולכן המנה שלו היא הרגילה גם בשוט שאחריו
-  const kept = inBag.find(isGoodShot)?.doseGrams ?? baseDose;
+  // על שוט טוב נאמר "להשאיר", ולכן המנה שלו היא הרגילה גם בשוט שאחריו.
+  // אחרי שלושה שוטים בלי שוט טוב היא כבר לא קובעת: ברור שחזרו למנה אחרת
+  const kept = inBag.slice(0, 3).find(isGoodShot)?.doseGrams ?? baseDose;
   const usualDose = Math.abs(kept - baseDose) > DOSE_TOLERANCE + EPS ? kept : baseDose;
 
   const dial = grindDial(grinder, [...comparableDial, shot], [...onSetup, shot]);

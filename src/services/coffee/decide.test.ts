@@ -286,6 +286,14 @@ describe('dose', () => {
     expect(run(at(29, ok), hist(good, good17)).next.dose).toBe(16);
     expect(run(at(29, ok), hist(good17, good, good)).next.dose).toBe(17);
   });
+  it('forgets the dose of a good shot after three shots without another good one', () => {
+    const good17 = { ...good, ...heavy };
+    const now = at(29, sour);
+    expect(run(now, hist({}, {}, good17))).toMatchObject({ reason: 'dose-off', next: { dose: 17 } });
+    expect(run(now, hist({}, {}, {}, good17))).toMatchObject({ reason: 'sour', next: { dose: 16 } });
+    // שוט חנוק או פסול לא נספר בין השלושה
+    expect(run(now, hist({}, { choked: true }, { excluded: true }, {}, good17)).reason).toBe('dose-off');
+  });
   it('a good shot within 0.3 g does not move the usual dose', () => {
     expect(run(at(29, ok), hist({ ...good, doseGrams: 16.3 })).next.dose).toBe(16);
     expect(run(at(29, ok), hist({ ...good, doseGrams: 16.4 })).next.dose).toBe(16.4);

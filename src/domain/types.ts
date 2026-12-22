@@ -197,6 +197,7 @@ export interface AiAdvice {
   // ("הגעת לקצה") ולא היעד המספרי. חסר = המלצה שנשמרה לפני שהחותם נוסף,
   // ונחשבת לא-תקפה כדי שתשוחזר מהנתונים הנוכחיים.
   grinderScale?: { min: number; max: number; step: number } | null;
+  editedAfter?: boolean; // השוט נערך אחרי שההמלצה נשמרה
 }
 
 // --- Dial-In Session ---

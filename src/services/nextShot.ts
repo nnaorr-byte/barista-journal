@@ -146,7 +146,8 @@ export function nextShotRecommendation(p: {
   };
 }
 
-// מה המנוע אומר על שוט ישן שנשמר בלי המלצה, לפי מה שהיה ביומן באותו רגע
+// מה המנוע אומר על שוט ישן שנשמר בלי המלצה: השוטים הם אלה של אותו רגע,
+// וההגדרות והעצירה שאושרה הן של היום
 export function adviceForShot(p: DecideInput): AiAdvice {
   return explain({ decision: decide(p), shot: p.shot, grinder: p.grinder, dialIn: null });
 }

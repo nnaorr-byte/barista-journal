@@ -27,9 +27,21 @@ describe('isAdviceFollowed', () => {
   });
   it('a stop is judged by the measured stop, and is unknown without it', () => {
     const stop = advice('stop', { stopOffer: { from: 28, to: 26 } });
-    expect(isAdviceFollowed(stop, shot(1), shot(2, { yieldStopGrams: 27 }))).toBe(true);
+    expect(isAdviceFollowed(stop, shot(1), shot(2, { yieldStopGrams: 26.5 }))).toBe(true);
+    expect(isAdviceFollowed(stop, shot(1), shot(2, { yieldStopGrams: 27 }))).toBe(false);
     expect(isAdviceFollowed(stop, shot(1), shot(2, { yieldStopGrams: 28 }))).toBe(false);
     expect(isAdviceFollowed(stop, shot(1), shot(2, { yieldStopGrams: null }))).toBeNull();
+  });
+  it('a large stop offer is still judged within one gram', () => {
+    const stop = advice('stop', { stopOffer: { from: 32, to: 26 } });
+    expect(isAdviceFollowed(stop, shot(1), shot(2, { yieldStopGrams: 27 }))).toBe(true);
+    expect(isAdviceFollowed(stop, shot(1), shot(2, { yieldStopGrams: 27.5 }))).toBe(false);
+  });
+  it('advice for a shot edited since cannot be judged', () => {
+    const edited = advice('grind', { editedAfter: true, ...targets({ grindSetting: 14 }) });
+    expect(isAdviceFollowed(edited, shot(1), shot(2, { grindSetting: 14 }))).toBeNull();
+    const old = { ...edited, engineVersion: undefined };
+    expect(isAdviceFollowed(old, shot(1), shot(2, { grindSetting: 14 }))).toBeNull();
   });
   it('going back means both grind and temperature', () => {
     const back = advice('back', targets({ grindSetting: 14, machineTemp: 'high' }));
@@ -64,6 +76,17 @@ describe('auditAllAdvice', () => {
     expect(auditAllAdvice(pair(finer, { excluded: true }), [grinder])).toEqual([]);
     expect(auditAllAdvice(pair(finer), [{ ...grinder, scaleStep: 0.5 }])).toEqual([]);
     expect(auditAllAdvice(pair(finer), [{ ...grinder, dialResetAt: shot(2).createdAt }])).toEqual([]);
+  });
+  it('leaves out advice for a shot edited since, in both audits', () => {
+    const shots = pair({ ...finer, editedAfter: true });
+    expect(auditAllAdvice(shots, [grinder])).toEqual([]);
+    expect(adviceOutcomeForShot(shots[1], shots, grinder)).toBeNull();
+  });
+  it('a shot that is not analyzable is not judged on its own either', () => {
+    for (const flag of [{ excluded: true }, { choked: true }]) {
+      const shots = [shot(2, { grindSetting: 14, rating: 8 }), shot(1, { aiAdvice: finer, ...flag })];
+      expect(adviceOutcomeForShot(shots[1], shots, grinder)).toBeNull();
+    }
   });
   it('one shot gives the same answer as the full list', () => {
     const shots = pair(finer);

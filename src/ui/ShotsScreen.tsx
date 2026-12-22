@@ -7,6 +7,7 @@ import { newestFirst } from '../services/coffee/consistency';
 import { sameNumbering } from '../services/coffee/grinderResponse';
 import { shotMetrics } from '../services/coffee/measurements';
 import { adviceForShot, nextShotRecommendation } from '../services/nextShot';
+import { keepAdvice } from '../services/shotEdit';
 import { checkShot, parseNumber } from '../services/shotForm';
 import type {
   AiAdvice, Bag, Bean, DialInSession, FlowSeen, Grinder, MachineTempSetting,
@@ -486,15 +487,19 @@ function ShotAdviceBlock({ shot, shots, beans, grinders, bags, sessions, user }:
   const live = complete && !complete.bag.finished && newest?.id === shot.id
     ? nextShotRecommendation({ ...complete, shots, grinders, sessions, grinderId: shot.grinderId }).advice
     : null;
-  const advice: AiAdvice | null = live ?? stored ?? (complete ? adviceForShot({ ...complete, shot, shots }) : null);
+  // בדיעבד רק בתוך המספור הנוכחי: שוט מלפני שינוי בחוגה היה נשפט על הסקאלה של היום
+  const afterwards = complete && sameNumbering(complete.grinder, shot.createdAt)
+    ? adviceForShot({ ...complete, shot, shots }) : null;
+  const advice: AiAdvice | null = live ?? stored ?? afterwards;
   if (!advice) return null;
 
   const title = live ? 'ההמלצה לשוט הבא — מחושבת עכשיו'
     : !stored ? 'מה שהמנוע אומר על השוט הזה (לא נשמרה המלצה)'
       : stored.engineVersion ? 'מה שהומלץ אחרי השוט הזה' : 'מה שהומלץ אז, במנוע הקודם';
   // מספר טחינה שנאמר לפני שינוי בסקאלה או במספור לא תואם את החוגה של היום
-  const dialChanged = !live && !!grinder
-    && ((!!advice.grinderScale && !isAdviceCurrent(advice, grinder)) || !sameNumbering(grinder, shot.createdAt));
+  const renumbered = !live && !!grinder && !sameNumbering(grinder, shot.createdAt);
+  const rescaled = !live && !!grinder && !renumbered
+    && !!advice.grinderScale && !isAdviceCurrent(advice, grinder);
 
   // מה קרה להמלצה בשוט הבא. רק למה שבאמת נאמר, לא לחישוב בדיעבד
   const outcome = live ? null : adviceOutcomeForShot(shot, shots, grinder);
@@ -527,9 +532,19 @@ function ShotAdviceBlock({ shot, shots, beans, grinders, bags, sessions, user }:
       {advice.engineVersion
         ? <AdviceBasis advice={advice} />
         : <p className="muted small" style={{ margin: '3px 0' }}>{confidenceText(advice)}</p>}
-      {dialChanged && (
+      {renumbered && (
         <p className="muted small" style={{ margin: '3px 0' }}>
           מספרי המטחנה השתנו מאז, ולכן מספר הטחינה כאן לא תואם את החוגה של היום.
+        </p>
+      )}
+      {rescaled && (
+        <p className="muted small" style={{ margin: '3px 0' }}>
+          הגדרות הסקאלה של המטחנה השתנו מאז ההמלצה.
+        </p>
+      )}
+      {!live && advice.editedAfter && (
+        <p className="muted small" style={{ margin: '3px 0' }}>
+          השוט נערך אחרי שההמלצה ניתנה, ולכן היא לא בהכרח מתאימה למספרים שלמעלה.
         </p>
       )}
       {outcomeLine && (
@@ -580,7 +595,7 @@ function EditShotForm({ shot, previous, usualDose, onClose }: {
       setSeenWarnings(check.warnings.join('|'));
       return;
     }
-    await shotRepo.put({
+    const after: Shot = {
       ...shot,
       doseGrams: parseNumber(dose) ?? shot.doseGrams,
       yieldStopGrams: stopNotMeasured ? null : parseNumber(yieldStop),
@@ -603,7 +618,8 @@ function EditShotForm({ shot, previous, usualDose, onClose }: {
       choked: choked || undefined,
       excluded: excluded || undefined,
       excludedReason: excluded ? (shot.excludedReason ?? 'סומן ביומן כלא מייצג') : undefined,
-    });
+    };
+    await shotRepo.put({ ...after, aiAdvice: keepAdvice(shot, after) });
     onClose();
   }
 
@@ -677,8 +693,7 @@ function EditShotForm({ shot, previous, usualDose, onClose }: {
         <span>לא מייצג את הפולים — הוצא מכל חישוב</span>
       </label>
       <p className="muted small" style={{ marginTop: 4 }}>
-        שוט מסומן נשאר ביומן ונספר בצריכת השקית, אבל לא משפיע על ההמלצה
-        או על מדידת ההזדקנות.
+        שוט מסומן נשאר ביומן ונספר בצריכת השקית, ולא נכנס למדידת ההזדקנות. שוט שלא מייצג לא משפיע על ההמלצה. בשוט חנוק דרגת הטחינה קובעת את הקצה הדק של הפולים.
       </p>
 
       <h3>דירוג</h3>

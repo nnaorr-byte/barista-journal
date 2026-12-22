@@ -2,7 +2,7 @@ import type { AiAdvice, Grinder, Shot } from '../domain/types';
 import { STOP_TOLERANCE } from './coffee/consistency';
 import { sameNumbering } from './coffee/grinderResponse';
 import { measuredStop } from './coffee/measurements';
-import { analyzable } from './shotFilter';
+import { analyzable, isAnalyzable } from './shotFilter';
 
 // ---- תקפות המלצה שנשמרה מול הסקאלה הנוכחית של המטחנה ----
 // יעדי הטחינה מוצמדים לגבולות הסקאלה. אם הסקאלה הוגדרה לא נכון ותוקנה
@@ -64,6 +64,8 @@ function followedOldAdvice(advice: AiAdvice, next: Shot): boolean {
 
 // האם השוט הבא יישם את יעדי ההמלצה. null = אין איך לדעת
 export function isAdviceFollowed(advice: AiAdvice, shot: Shot, next: Shot): boolean | null {
+  // ההמלצה ניתנה על מספרים שכבר אינם אלה של השוט
+  if (advice.editedAfter) return null;
   if (!advice.engineVersion) return followedOldAdvice(advice, next);
   const t = advice.targets;
   // מהלך של עשירית לא נחשב מיושם כשלא זזו: הסובלנות היא שליש מהמהלך
@@ -73,8 +75,12 @@ export function isAdviceFollowed(advice: AiAdvice, shot: Shot, next: Shot): bool
   const stopped = measuredStop(next);
   // הצעת עצירה לא נכנסת ליעדים עד שהיא מאושרת, ולכן נשפטת מול ההצעה עצמה
   const stopTarget = advice.stopOffer?.to ?? t.stopGrams;
+  // הצעה קטנה לא נחשבת מיושמת כשהעצירה כמעט לא זזה: שליש מהמהלך, כמו בטחינה
+  const offer = advice.stopOffer;
+  const stopTolerance = offer
+    ? Math.min(STOP_TOLERANCE, Math.abs(offer.to - offer.from) / 3) : STOP_TOLERANCE;
   const stop = stopped === null || stopTarget == null
-    ? null : Math.abs(stopped - stopTarget) <= STOP_TOLERANCE + EPS;
+    ? null : Math.abs(stopped - stopTarget) <= stopTolerance + EPS;
   switch (advice.changeKind) {
     case 'grind': return grind;
     case 'temp': return temp;
@@ -132,7 +138,7 @@ export function auditAllAdvice(shots: Shot[], grinders: Grinder[]): AdviceOutcom
 
 // התוצאה עבור שוט בודד ביומן: מה קרה להמלצה שניתנה עליו
 export function adviceOutcomeForShot(shot: Shot, allShots: Shot[], grinder?: Grinder): AdviceOutcome | null {
-  if (!shot.aiAdvice) return null;
+  if (!shot.aiAdvice || !isAnalyzable(shot)) return null;
   const next = analyzable(allShots)
     .filter((s) => s.beanId === shot.beanId && s.grinderId === shot.grinderId && s.createdAt > shot.createdAt)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];

@@ -101,6 +101,7 @@ export function dialInStepLine(shot: Shot): { input: string; next: string } {
     if (t.machineTemp && t.machineTemp !== shot.machineTemp) moves.push(`טמפרטורה ${TEMP_LABELS[t.machineTemp]}`);
   }
   if (Math.abs(t.doseGrams - shot.doseGrams) >= 0.1) moves.push(`מנה ${t.doseGrams}`);
+  if (shot.aiAdvice?.stopOffer) moves.push(`הצעה: עצירה ${shot.aiAdvice.stopOffer.to}`);
   if (moves.length === 0) {
     const kind = shot.aiAdvice?.changeKind;
     return { input, next: kind === 'prep' ? 'הכנה' : kind === 'repeat' ? 'חזרה' : 'ללא שינוי' };

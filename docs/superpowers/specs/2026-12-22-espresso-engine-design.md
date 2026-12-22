@@ -156,9 +156,10 @@ ones less.
 - Below the range and its tolerance: grind finer. Above: grind coarser.
 - **The shot being judged never affects its own range.** A bean gets
   its own range only after its recipe is confirmed (section 5). It is then that
-  recipe's `Tc` ± 3 s, widened to include the whole preferred range, with no extra
-  tolerance. The aim is that recipe's `Tc`. A shot inside 27–32 s is therefore never
-  called too fast or too slow.
+  recipe's `Tc` ± 3 s, widened to include the preferred range and its tolerance. A recipe
+  can therefore only make the check more lenient, and a shot inside 27–32 s is never
+  called too fast or too slow. The aim is that recipe's `Tc`. Room to move uses the same
+  range without the tolerance.
 - The 2 s shift for beans under 5 days old is removed, because sources disagree on it.
 
 **Size of the grind move**

@@ -78,9 +78,12 @@ export function confidenceText(a: Pick<AiAdvice, 'confidenceLevel' | 'confidence
 }
 
 export function recommendationConfidence(r: Pick<ShotRecommendation, 'confidence' | 'basedOnShots'>): string {
-  return r.confidence === 'rules'
+  if (r.confidence !== 'rules') {
+    return `${confidenceText({ confidenceLevel: r.confidence })} · ${shotsText(r.basedOnShots)} בפולים האלה`;
+  }
+  return r.basedOnShots === 0
     ? 'נקודת פתיחה בלבד: אין עדיין שוטים ללמוד מהם בפולים האלה.'
-    : `${confidenceText({ confidenceLevel: r.confidence })} · ${r.basedOnShots} שוטים בפולים האלה`;
+    : 'נקודת פתיחה בלבד: אין שוט תקין של הפולים האלה על המטחנה והמספור הנוכחיים.';
 }
 
 export function formatDate(iso: string | null): string {

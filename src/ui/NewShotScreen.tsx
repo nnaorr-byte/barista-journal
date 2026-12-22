@@ -3,19 +3,22 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { bagRepo, dialInRepo, shotRepo } from '../db/repositories';
 import { confidenceLabel } from '../services/recommendation';
-import { nextShotRecommendation } from '../services/nextShot';
+import { nextShotRecommendation, repeatShot } from '../services/nextShot';
+import { checkShot, parseNumber } from '../services/shotForm';
+import { shotMetrics } from '../services/coffee/measurements';
 import { aiRecommend, type AiAdvice } from '../services/aiEngine';
 import { DIAL_IN_DEFAULT_YIELD } from '../services/dialInEngine';
 import { computeAgingSlope, computeRepeatability } from '../services/aging';
 import { computeTargetWindow } from '../services/targetWindow';
 import { analyzable } from '../services/shotFilter';
 import type {
-  Bag, DialInSession, MachineTempSetting, QualityLevel, Shot, ShotRecommendation, TasteTag,
+  Bag, DialInSession, FlowSeen, MachineTempSetting, QualityLevel, Shot, ShotRecommendation, Strength, TasteTag,
 } from '../domain/types';
 import { Chips, CountUp, DialInLadder, Field, RatingPicker, ScreenSkeleton, StatTile, VsPreviousPicker } from './components';
 import { QUALITY_LABELS, TASTE_LABELS, TEMP_LABELS } from './labels';
 import { BoltIcon, BrainIcon, BulbIcon, CheckIcon, ChevronDownIcon, ClipboardIcon, CupIcon, PlusIcon, SaveIcon, StarIcon, TargetIcon, TimerIcon, TrophyIcon, WarnIcon } from './icons';
 import { Celebration } from './Celebration';
+import { ShotCheckMessages, StrengthAndFlow, WeightFields } from './ShotInputs';
 import type { Screen } from '../App';
 
 type Step = 'setup' | 'brew' | 'results' | 'coach';
@@ -54,7 +57,7 @@ function beep(times: number, freq: number) {
 
 const TASTE_OPTIONS = (Object.entries(TASTE_LABELS) as [TasteTag, string][]).map(
   ([value, label]) => ({ value, label }),
-);
+).filter((o) => o.value !== 'watery'); // "מימי" נרשם עכשיו בשאלת העוצמה
 const QUALITY_OPTIONS = (Object.entries(QUALITY_LABELS) as [QualityLevel, string][]).map(
   ([value, label]) => ({ value, label }),
 );
@@ -64,13 +67,13 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     const [user, beans, bags, shots, machines, grinders, sessions] = await Promise.all([
       db.users.toArray().then((u) => u[0]),
       db.beans.filter((b) => !b.archived).toArray(),
-      db.bags.filter((b) => !b.finished).toArray(),
+      db.bags.toArray(),
       db.shots.orderBy('createdAt').reverse().toArray(),
       db.machines.toArray(),
       db.grinders.toArray(),
       db.dialInSessions.toArray(),
     ]);
-    return { user, beans, bags, shots, machines, grinders, sessions };
+    return { user, beans, allBags: bags, bags: bags.filter((b) => !b.finished), shots, machines, grinders, sessions };
   });
 
   const [step, setStep] = useState<Step>('setup');
@@ -86,6 +89,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
 
   // תוצאות
   const [yieldStop, setYieldStop] = useState(''); // גרם בעצירה בפועל
+  const [stopNotMeasured, setStopNotMeasured] = useState(false);
   const [yieldGrams, setYieldGrams] = useState(''); // גרם סופי אחרי טפטוף
   const [brewTime, setBrewTime] = useState('');
   const [quick, setQuick] = useState(false); // מצב "שוט מהיר"
@@ -99,6 +103,10 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   const [portafilterType, setPortafilterType] = useState('Bottomless');
   const [tasteTags, setTasteTags] = useState<TasteTag[]>([]);
   const [tasteOther, setTasteOther] = useState('');
+  const [strength, setStrength] = useState<Strength | null>(null);
+  const [flowSeen, setFlowSeen] = useState<FlowSeen | null>(null);
+  // החריגים שהמשתמש כבר ראה. שינוי במספרים מבקש אישור מחדש
+  const [seenWarnings, setSeenWarnings] = useState('');
   const [body, setBody] = useState<QualityLevel | null>(null);
   const [crema, setCrema] = useState<QualityLevel | null>(null);
   const [aftertaste, setAftertaste] = useState<QualityLevel | null>(null);
@@ -192,6 +200,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
           setBody(d.body ?? null); setCrema(d.crema ?? null);
           setAftertaste(d.aftertaste ?? null); setNotes(d.notes ?? ''); setRating(d.rating ?? 0);
           setVsPrevious(d.vsPrevious ?? null);
+          setStopNotMeasured(!!d.stopNotMeasured); setStrength(d.strength ?? null); setFlowSeen(d.flowSeen ?? null);
           // טיוטה עם נתוני עומק — פותחים את מגירת הפירוט כדי שלא "ייעלמו"
           if (d.body || d.crema || d.aftertaste) setShowTasteDetail(true);
           // ציוד ששונה מברירת המחדל — פותחים את מגירת הציוד כדי שהשינוי לא "ייעלם"
@@ -220,6 +229,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
       savedAt: Date.now(), step, beanId, bagId, grinderId, dose, recommendation,
       yieldStop, yieldGrams, brewTime, quick, choked, grindSetting, temp, basketType,
       portafilterType, tasteTags, tasteOther, body, crema, aftertaste, notes, rating, vsPrevious,
+      stopNotMeasured, strength, flowSeen,
     }));
   });
 
@@ -257,7 +267,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   }, [step]);
 
   if (!data) return <ScreenSkeleton cards={2} tiles={0} />;
-  const { user, beans, bags, shots, machines, grinders, sessions } = data;
+  const { user, beans, allBags, bags, shots, machines, grinders, sessions } = data;
   const machine = machines.find((m) => m.isDefault) ?? machines[0];
 
   const beanBags = bags.filter((b) => b.beanId === beanId);
@@ -265,6 +275,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   const selectedBag = bags.find((b) => b.id === bagId);
   const selectedGrinder = grinders.find((g) => g.id === grinderId);
   const lastShot = shots[0];
+  // "לעומת הקודם" משווה מול השוט הקודם באותה שקית, וכך גם המנוע קורא אותו
+  const previousInBag = shots.find((s) => s.bagId === bagId) ?? null;
 
   // ---- כיול צפוי ----
   // הסשן עצמו נפתח בשמירת השוט הראשון, אבל ההודעה צריכה להגיע לפני:
@@ -281,31 +293,31 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     ? shots.find((s) => s.beanId === beanId && s.favorite) ?? null
     : null;
 
+  const currentGrinderId = grinderId || (grinders.find((g) => g.isDefault) ?? grinders[0])?.id;
+
+  function recommendationFor(bean: typeof selectedBean, bag: Bag | undefined, gId: string | undefined) {
+    if (!bean || !bag || !user) return null;
+    return nextShotRecommendation({
+      user, bean, bag, bags: allBags, shots, grinders, sessions, grinderId: gId,
+    }).recommendation;
+  }
+
+  function applySettings(s: Shot) {
+    setGrinderId(s.grinderId);
+    setDose(String(s.doseGrams));
+    setGrindSetting(String(s.grindSetting));
+    setTemp(s.machineTemp);
+    setBasketType(s.basketType);
+    setPortafilterType(s.portafilterType);
+  }
+
+  // מתכון שמור מחזיר הגדרות בלבד. המדידות של השוט הבא נמדדות מחדש
   function applyRecipe() {
-    if (!recipeShot) return;
-    setGrinderId(recipeShot.grinderId);
-    setDose(String(recipeShot.doseGrams));
-    setGrindSetting(String(recipeShot.grindSetting));
-    setTemp(recipeShot.machineTemp);
-    setBasketType(recipeShot.basketType);
-    setPortafilterType(recipeShot.portafilterType);
-    setYieldGrams(String(recipeShot.yieldGrams));
-    setRecommendation({
-      doseGrams: recipeShot.doseGrams,
-      yieldGrams: recipeShot.yieldGrams,
-      stopAtGrams: recipeShot.yieldStopGrams ?? Math.round((recipeShot.yieldGrams - 3.5) * 10) / 10,
-      brewTimeSecMin: Math.max(1, recipeShot.brewTimeSec - 2),
-      brewTimeSecMax: recipeShot.brewTimeSec + 2,
-      ratio: Math.round((recipeShot.yieldGrams / recipeShot.doseGrams) * 10) / 10,
-      grindSetting: recipeShot.grindSetting,
-      machineTemp: recipeShot.machineTemp,
-      confidence: 'high',
-      basedOnShots: 1,
-      reasons: [
-        `⭐ המתכון השמור שלך מ-${new Date(recipeShot.createdAt).toLocaleDateString('he-IL')} (דירוג ${recipeShot.rating}/10). חזור עליו במדויק.`,
-      ],
-      beanNotes: recipeShot.notes ? [`מהמתכון: "${recipeShot.notes}"`] : [],
-    });
+    const base = recommendationFor(selectedBean, selectedBag, recipeShot?.grinderId);
+    if (!recipeShot || !base) return;
+    applySettings(recipeShot);
+    setRecommendation(repeatShot(recipeShot, base,
+      `המתכון השמור שלך מ-${new Date(recipeShot.createdAt).toLocaleDateString('he-IL')} (דירוג ${recipeShot.rating}/10): אותה טחינה, מנה וטמפרטורה.`));
     goStep('brew');
   }
 
@@ -313,84 +325,58 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     if (!lastShot) return;
     setBeanId(lastShot.beanId);
     setBagId(lastShot.bagId);
-    setGrinderId(lastShot.grinderId);
-    setDose(String(lastShot.doseGrams));
-    setGrindSetting(String(lastShot.grindSetting));
-    setTemp(lastShot.machineTemp);
-    setBasketType(lastShot.basketType);
-    setPortafilterType(lastShot.portafilterType);
+    applySettings(lastShot);
   }
 
-  // שוט מהיר: כבר עשית dial-in והאספרסו זורם באותו טעם.
-  // משכפלים הכול מהשוט האחרון (כולל הטעם המסומן), נכנסים לטיימר העגול,
-  // ובתוצאות מזינים מחדש רק מה שנמדד בפועל: עצירה / סופי / זמן.
+  // שוט מהיר: אותן הגדרות, טופס קצר. שום מדידה, טעם או דירוג לא מועתקים —
+  // שמירה בלי להקליד הייתה רושמת את השוט הקודם כאילו נמדד שוב.
   function startQuickShot() {
-    if (!lastShot) return;
-    applyLastShot(); // פולים, שקית, מטחנה, מנה, טחינה, טמפרטורה, ציוד
-    setYieldStop(lastShot.yieldStopGrams != null ? String(lastShot.yieldStopGrams) : '');
-    setYieldGrams(String(lastShot.yieldGrams));
-    setTasteTags(lastShot.tasteTags);
-    setTasteOther(lastShot.tasteOther ?? '');
-    setBody(lastShot.body ?? null);
-    setCrema(lastShot.crema ?? null);
-    setAftertaste(lastShot.aftertaste ?? null);
-    setNotes(lastShot.notes ?? '');
-    setRating(lastShot.rating);
-    setBrewTime(''); // הזמן נקבע בטיימר (או בהזנה ידנית בתוצאות)
-    // המלצה לתצוגה בעמוד הטיימר — חזרה מדויקת על השוט האחרון
-    setRecommendation({
-      doseGrams: lastShot.doseGrams,
-      yieldGrams: lastShot.yieldGrams,
-      stopAtGrams: lastShot.yieldStopGrams ?? Math.round((lastShot.yieldGrams - 3.5) * 10) / 10,
-      brewTimeSecMin: Math.max(1, lastShot.brewTimeSec - 2),
-      brewTimeSecMax: lastShot.brewTimeSec + 2,
-      ratio: Math.round((lastShot.yieldGrams / lastShot.doseGrams) * 10) / 10,
-      grindSetting: lastShot.grindSetting,
-      machineTemp: lastShot.machineTemp,
-      confidence: 'high',
-      basedOnShots: 1,
-      reasons: [
-        `שוט מהיר — חזרה מדויקת על השוט האחרון (דירוג ${lastShot.rating}/10). תזמן והזן משקל בלבד; שנה טעם רק אם השתנה.`,
-      ],
-      beanNotes: [],
-    });
+    const base = lastShot && recommendationFor(
+      beans.find((b) => b.id === lastShot.beanId), bags.find((b) => b.id === lastShot.bagId), lastShot.grinderId,
+    );
+    if (!lastShot || !base) {
+      setRestoreWarning('הפולים או השקית של השוט האחרון כבר לא פתוחים. בחר פולים ושקית כדי להתחיל.');
+      return;
+    }
+    applyLastShot();
+    clearResults();
+    setRecommendation(repeatShot(lastShot, base,
+      `חזרה על ההגדרות של השוט האחרון (דירוג ${lastShot.rating}/10). את המשקלים, הזמן והטעם מזינים מחדש.`));
     setQuick(true);
     goStep('brew');
   }
 
-  function computeRecommendation() {
-    if (!selectedBean || !selectedBag || !user) return;
-    const gId = grinderId || (grinders.find((g) => g.isDefault) ?? grinders[0])?.id;
-    // אותה הרכבה בדיוק שמסך הבית מציג. קודם נקראה כאן recommendShot לבדה,
-    // בלי הקשר הכיול — ולכן שלב ההכנה אמר "טחינה 9" בזמן שהבית והיומן
-    // אמרו "הקטן Yield ב-1 גרם". שני מסכים, שאלה אחת, תשובה אחת.
-    const rec = nextShotRecommendation({
-      user,
-      bean: selectedBean,
-      bag: selectedBag,
-      bags,
-      shots,
-      grinders,
-      sessions,
-      grinderId: gId,
-    }).recommendation;
+  // כל מה שנמדד או נטעם בשוט אחד. ההגדרות (פולים, מנה, טחינה, ציוד) נשארות
+  function clearResults() {
+    setYieldStop(''); setStopNotMeasured(false); setYieldGrams(''); setBrewTime('');
+    setTasteTags([]); setTasteOther(''); setStrength(null); setFlowSeen(null);
+    setBody(null); setCrema(null); setAftertaste(null);
+    setNotes(''); setRating(0); setVsPrevious(null); setChoked(false); setSeenWarnings('');
+    setShowTasteDetail(false); setShowEquipment(false);
+  }
+
+  function computeRecommendation(freshStart = false) {
+    const rec = recommendationFor(selectedBean, selectedBag, currentGrinderId);
+    if (!rec) return;
     setRecommendation(rec);
-    // דרגת הטחינה בשלב התוצאות: ברירת מחדל = הדרגה שהוזנה בפועל בשוט
-    // הקודם על אותה מטחנה (מה שהמטחנה מכוונת אליו כרגע) — לא המלצת ה-AI.
-    // אם דיאלת אחרת, פשוט משנים ידנית. נופלים להמלצה רק כשאין שוט קודם על המטחנה.
-    if (grindSetting === '') {
-      const lastOnGrinder = shots.find((s) => s.grinderId === gId);
-      if (lastOnGrinder) setGrindSetting(String(lastOnGrinder.grindSetting));
-      else if (rec.grindSetting !== null) setGrindSetting(String(rec.grindSetting));
+    if (freshStart || grindSetting === '') {
+      // המטחנה כבר עומדת על הדרגה המומלצת: ממלאים. צריך להזיז אותה: משאירים ריק,
+      // כדי שיירשם מה שכוונן בפועל ולא מה שהומלץ או מה שהיה קודם
+      const standing = shots.find((s) => s.grinderId === currentGrinderId)?.grindSetting;
+      setGrindSetting(rec.grindSetting !== null && rec.grindSetting === standing ? String(standing) : '');
     }
-    if (yieldGrams === '') setYieldGrams(String(rec.yieldGrams));
-    // כשהמוח ממליץ על טמפרטורה (או ממשיך את זו של השוט האחרון) — נטען מראש
     setTemp(rec.machineTemp);
     goStep('brew');
   }
 
   async function saveShot() {
     if (!selectedBean || !selectedBag || !user || saving) return;
+    if (check.missing.length > 0 || check.errors.length > 0) return;
+    const warnings = check.warnings.join('|');
+    if (warnings && warnings !== seenWarnings) {
+      setSeenWarnings(warnings);
+      return;
+    }
     // ציוד עלול לחסר (DB רוקן / נמחק) — לא נותנים לגישה לזרוק שגיאת "אחסון" מטעה
     const gId = grinderId || grinders.find((g) => g.isDefault)?.id || grinders[0]?.id;
     if (!machine || !gId) {
@@ -431,11 +417,11 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
         beanId: selectedBean.id,
         bagId: selectedBag.id,
         dialInSessionId: session?.id ?? null,
-        doseGrams: parseFloat(dose) || 0,
-        yieldStopGrams: yieldStop ? parseFloat(yieldStop) : null,
-        yieldGrams: parseFloat(yieldGrams) || 0,
-        brewTimeSec: parseInt(brewTime) || 0,
-        grindSetting: parseFloat(grindSetting) || 0,
+        doseGrams: parseNumber(dose) ?? 0,
+        yieldStopGrams: stopNotMeasured ? null : parseNumber(yieldStop),
+        yieldGrams: parseNumber(yieldGrams) ?? 0,
+        brewTimeSec: Math.round(parseNumber(brewTime) ?? 0),
+        grindSetting: parseNumber(grindSetting) ?? 0,
         machineTemp: temp,
         choked: choked || undefined,
         basketType,
@@ -445,6 +431,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
         body,
         crema,
         aftertaste,
+        strength,
+        flowSeen,
         notes,
         rating,
         vsPrevious,
@@ -582,14 +570,19 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   function discardDraft() {
     localStorage.removeItem(DRAFT_KEY);
     setBeanId(''); setBagId(''); setGrinderId(''); setDose('16'); setRecommendation(null);
-    setYieldStop(''); setYieldGrams(''); setBrewTime(''); setQuick(false); setChoked(false);
-    setGrindSetting(''); setTemp('medium'); setBasketType('IMS/מקצועית'); setPortafilterType('Bottomless');
-    setTasteTags([]); setTasteOther(''); setBody(null); setCrema(null); setAftertaste(null);
-    setNotes(''); setRating(0); setVsPrevious(null); setShowTasteDetail(false); setShowEquipment(false); setDraftRestored(false); setSaveError(null); setRestoreWarning(null);
+    clearResults();
+    setQuick(false); setGrindSetting(''); setTemp('medium');
+    setBasketType(DEFAULT_BASKET); setPortafilterType(DEFAULT_PORTAFILTER);
+    setDraftRestored(false); setSaveError(null); setRestoreWarning(null);
     stepDirRef.current = 'back';
     setStep('setup');
     history.replaceState({ screen: 'new-shot', step: 'setup' }, '');
   }
+
+  const check = checkShot(
+    { dose, stop: yieldStop, stopNotMeasured, final: yieldGrams, time: brewTime, grind: grindSetting },
+    { usualDose: recommendation?.doseGrams || user?.defaultDoseGrams || 16, rating, choked },
+  );
 
   // כיוון אנימציית הכניסה של השלב הנוכחי (key מפעיל אותה מחדש בכל מעבר)
   const stepAnim = stepDirRef.current === 'back' ? 'step-back' : 'step-fwd';
@@ -704,7 +697,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
           <button
             className={`btn block ${recipeShot && bagId ? 'secondary' : ''}`}
             disabled={!beanId || !bagId || !dose}
-            onClick={computeRecommendation}
+            onClick={() => computeRecommendation()}
           >
             הצג המלצה והתחל חליטה ←
           </button>
@@ -732,41 +725,89 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
 
   // --- שלב 3: תוצאות ---
   if (step === 'results') {
-    const ratioLine = dose && yieldGrams && (
+    // אותם מספרים שיופיעו ביומן, מאותו חישוב
+    const live = shotMetrics({
+      doseGrams: parseNumber(dose) ?? 0, yieldGrams: parseNumber(yieldGrams) ?? 0,
+      yieldStopGrams: stopNotMeasured ? null : parseNumber(yieldStop), brewTimeSec: parseNumber(brewTime) ?? 0,
+    });
+    const ratioLine = live.ratio !== null && (
       <p className="muted small">
-        יחס חליטה: 1:{(parseFloat(yieldGrams) / parseFloat(dose)).toFixed(1)}
-        {brewTime && parseInt(brewTime) > 0 &&
-          ` · זרימה: ${(parseFloat(yieldGrams) / parseInt(brewTime)).toFixed(1)} גרם/שנייה`}
-        {yieldStop && yieldGrams && parseFloat(yieldGrams) > parseFloat(yieldStop) &&
-          ` · טפטוף: ${(parseFloat(yieldGrams) - parseFloat(yieldStop)).toFixed(1)} גרם`}
+        יחס 1:{live.ratio.toFixed(1)}
+        {live.drip !== null && ` · טפטוף ${live.drip.toFixed(1)} גרם`}
+        {live.flow !== null && ` · זרימה ${live.flow.toFixed(2)} גרם לשנייה`}
       </p>
     );
 
     const weightFields = (
-      <div className="field-row thirds">
-        <Field label="גרם נכנס">
-          <input type="number" step="0.1" inputMode="decimal" value={dose} onChange={(e) => setDose(e.target.value)} />
-        </Field>
-        <Field label="עצירה בפועל (גרם)">
-          <input
-            type="number" step="0.1" inputMode="decimal" placeholder="לא חובה"
-            value={yieldStop} onChange={(e) => setYieldStop(e.target.value)}
-          />
-        </Field>
-        <Field label="סופי אחרי טפטוף (גרם)">
-          <input type="number" step="0.1" inputMode="decimal" value={yieldGrams} onChange={(e) => setYieldGrams(e.target.value)} />
-        </Field>
-      </div>
+      <WeightFields
+        dose={dose} onDose={setDose} stop={yieldStop} onStop={setYieldStop}
+        stopNotMeasured={stopNotMeasured} onStopNotMeasured={setStopNotMeasured}
+        final={yieldGrams} onFinal={setYieldGrams} previous={previousInBag}
+      />
     );
 
-    // מצב "שוט מהיר": טופס מינימלי — שאר הפרטים משוכפלים מהשוט הקודם
+    const tasteFields = (
+      <>
+        <Chips
+          groupLabel="טעם"
+          options={TASTE_OPTIONS}
+          selected={tasteTags}
+          onToggle={(t) =>
+            setTasteTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]))
+          }
+        />
+        {tasteTags.includes('other') && (
+          <div style={{ marginTop: 8 }}>
+            <input aria-label="תיאור הטעם" placeholder="תאר את הטעם…" value={tasteOther} onChange={(e) => setTasteOther(e.target.value)} />
+          </div>
+        )}
+        <StrengthAndFlow strength={strength} onStrength={setStrength} flowSeen={flowSeen} onFlowSeen={setFlowSeen} />
+      </>
+    );
+
+    const ratingFields = (
+      <>
+        <h3>דירוג אישי (1–10)</h3>
+        <RatingPicker value={rating} onChange={setRating} />
+        {rating > 0 && rating <= 4 && (
+          <p className="muted small" style={{ margin: '6px 0 0' }}>
+            קורה לכולם — עכשיו נראה מה לכוונן בשוט הבא.
+          </p>
+        )}
+        <VsPreviousPicker value={vsPrevious} onChange={setVsPrevious} previous={previousInBag} />
+      </>
+    );
+
+    const asking = seenWarnings !== '' && seenWarnings === check.warnings.join('|');
+    const saveArea = (
+      <>
+        {saveError && (
+          <div className="one-var-banner" role="alert" style={{ borderColor: 'var(--bad)', marginTop: 10 }}>
+            {saveError}
+          </div>
+        )}
+        <ShotCheckMessages check={check} asking={asking} />
+        <div className="btn-row">
+          <button className="btn secondary" onClick={() => history.back()}>{quick ? '→ ביטול' : '→ חזרה'}</button>
+          <button
+            className="btn" style={{ flex: 1 }}
+            disabled={check.missing.length > 0 || check.errors.length > 0 || saving}
+            onClick={saveShot}
+          >
+            <SaveIcon size={18} /> {asking ? 'המספרים נכונים — שמור' : saveError ? 'נסה לשמור שוב' : 'שמור וקבל ניתוח'}
+          </button>
+        </div>
+      </>
+    );
+
+    // מצב "שוט מהיר": טופס קצר. ההגדרות מהשוט הקודם, המדידות מוזנות מחדש
     if (quick) {
       return (
         <div key="results" className={stepAnim}>
           <div className="card accent">
             <h2><BoltIcon size={20} /> שוט מהיר</h2>
             <p className="muted small" style={{ marginTop: 0 }}>
-              הכול שוכפל מהשוט הקודם — כולל הטעם. עדכן משקל, זמן וטעם רק אם השתנו.
+              אותן הגדרות כמו בשוט הקודם: טחינה {grindSetting}, טמפרטורה {TEMP_LABELS[temp]}. הזן את מה שנמדד עכשיו.
             </p>
             {weightFields}
             {ratioLine}
@@ -774,43 +815,9 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
               <input type="number" inputMode="numeric" value={brewTime} onChange={(e) => setBrewTime(e.target.value)} />
             </Field>
             <h3>טעם</h3>
-            <Chips
-              groupLabel="טעם"
-              options={TASTE_OPTIONS}
-              selected={tasteTags}
-              onToggle={(t) =>
-                setTasteTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]))
-              }
-            />
-            {tasteTags.includes('other') && (
-              <div style={{ marginTop: 8 }}>
-                <input aria-label="תיאור הטעם" placeholder="תאר את הטעם…" value={tasteOther} onChange={(e) => setTasteOther(e.target.value)} />
-              </div>
-            )}
-            <h3>דירוג אישי (1–10)</h3>
-            <RatingPicker value={rating} onChange={setRating} />
-            {rating > 0 && rating <= 4 && (
-              <p className="muted small" style={{ margin: '6px 0 0' }}>
-                קורה לכולם — עכשיו נראה מה לכוונן בשוט הבא.
-              </p>
-            )}
-            <VsPreviousPicker value={vsPrevious} onChange={setVsPrevious} />
-            {saveError && (
-              <div className="one-var-banner" role="alert" style={{ borderColor: 'var(--bad)', marginTop: 10 }}>
-                {saveError}
-              </div>
-            )}
-            <div className="btn-row">
-              <button className="btn secondary" onClick={() => history.back()}>→ ביטול</button>
-              <button
-                className="btn" style={{ flex: 1 }}
-                disabled={!dose || !yieldGrams || !brewTime || rating === 0 || saving}
-                onClick={saveShot}
-              >
-                <SaveIcon size={18} /> {saveError ? 'נסה לשמור שוב' : 'שמור וקבל ניתוח'}
-              </button>
-            </div>
-            <MissingFieldsHint dose={dose} yieldGrams={yieldGrams} brewTime={brewTime} rating={rating} />
+            {tasteFields}
+            {ratingFields}
+            {saveArea}
           </div>
         </div>
       );
@@ -838,7 +845,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
               <input type="number" inputMode="numeric" value={brewTime} onChange={(e) => setBrewTime(e.target.value)} />
             </Field>
             <Field label={`דרגת טחינה (${selectedGrinder?.name ?? 'מטחנה'})`}>
-              <input type="number" step="0.5" inputMode="decimal" value={grindSetting} onChange={(e) => setGrindSetting(e.target.value)} />
+              <input type="number" step="0.1" inputMode="decimal" placeholder={recommendation?.grindSetting != null ? `מומלץ ${recommendation.grindSetting}` : ''} value={grindSetting} onChange={(e) => setGrindSetting(e.target.value)} />
             </Field>
             <Field label="טמפרטורת מכונה">
               <select value={temp} onChange={(e) => setTemp(e.target.value as MachineTempSetting)}>
@@ -908,19 +915,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
           </div>
 
           <h3>טעם (אפשר לבחור כמה)</h3>
-          <Chips
-            groupLabel="טעם"
-            options={TASTE_OPTIONS}
-            selected={tasteTags}
-            onToggle={(t) =>
-              setTasteTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]))
-            }
-          />
-          {tasteTags.includes('other') && (
-            <div style={{ marginTop: 8 }}>
-              <input aria-label="תיאור הטעם" placeholder="תאר את הטעם…" value={tasteOther} onChange={(e) => setTasteOther(e.target.value)} />
-            </div>
-          )}
+          {tasteFields}
 
           {/* פירוט טעם עמוק — מגירה מתקפלת שנפתחת ונסגרת בהחלקה.
               ערכים שנבחרו נשמרים גם כשהמגירה סגורה.
@@ -983,36 +978,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
             value={notes} onChange={(e) => setNotes(e.target.value)}
           />
 
-          <h3>דירוג אישי (1–10)</h3>
-          <RatingPicker value={rating} onChange={setRating} />
-          {rating > 0 && rating <= 4 && (
-            <p className="muted small" style={{ margin: '6px 0 0' }}>
-              קורה לכולם — עכשיו נראה מה לכוונן בשוט הבא.
-            </p>
-          )}
-          <VsPreviousPicker value={vsPrevious} onChange={setVsPrevious} />
-
-          {saveError && (
-            <div className="one-var-banner" role="alert" style={{ borderColor: 'var(--bad)', marginTop: 10 }}>
-              {saveError}
-            </div>
-          )}
-          <div className="btn-row">
-            <button className="btn secondary" onClick={() => history.back()}>→ חזרה</button>
-            <button
-              className="btn" style={{ flex: 1 }}
-              // שוט חנוק לא נמדד, ולכן גם לא נדרש למלא את שדות המדידה
-              disabled={choked
-                ? (!dose || !grindSetting || saving)
-                : (!dose || !yieldGrams || !brewTime || rating === 0 || saving)}
-              onClick={saveShot}
-            >
-              <SaveIcon size={18} /> {saveError ? 'נסה לשמור שוב' : 'שמור וקבל ניתוח'}
-            </button>
-          </div>
-          {!choked && (
-            <MissingFieldsHint dose={dose} yieldGrams={yieldGrams} brewTime={brewTime} rating={rating} />
-          )}
+          {ratingFields}
+          {saveArea}
         </div>
       </div>
     );
@@ -1197,13 +1164,11 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
               className="btn secondary"
               onClick={() => {
                 // שוט נוסף עם אותם פולים — איפוס תוצאות בלבד
-                setYieldStop(''); setYieldGrams(''); setBrewTime(''); setTasteTags([]); setTasteOther('');
-                setBody(null); setCrema(null); setAftertaste(null);
-                setNotes(''); setRating(0); setVsPrevious(null); setQuick(false); setChoked(false); setShowTasteDetail(false); setShowEquipment(false);
+                clearResults(); setQuick(false);
                 setAdvice(null); setMultiVarWarning(null); setSavedShotId(null); setMarkedFavorite(false);
                 setBeanRecord(null); setThinking(false); setCelebrate(false);
                 setDialInSession(null); setDialInClosed(null);
-                computeRecommendation();
+                computeRecommendation(true);
               }}
             >
               <CupIcon size={19} /> שוט נוסף
@@ -1217,26 +1182,6 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   return null;
 }
 
-// שורת עזרה מתחת לכפתור שמירה מנוטרל — אומרת בדיוק אילו שדות חסרים
-function MissingFieldsHint({
-  dose, yieldGrams, brewTime, rating,
-}: {
-  dose: string; yieldGrams: string; brewTime: string; rating: number;
-}) {
-  const missing = [
-    !dose && 'גרם נכנס',
-    !yieldGrams && 'גרם סופי בכוס',
-    !brewTime && 'זמן חליטה',
-    rating === 0 && 'דירוג אישי',
-  ].filter(Boolean);
-  if (missing.length === 0) return null;
-  return (
-    <p className="muted small" style={{ marginTop: 8, marginBottom: 0 }} role="status">
-      כדי לשמור נשאר להשלים: {missing.join(', ')}
-    </p>
-  );
-}
-
 async function checkOneVariable(shot: Shot, sessionId: string): Promise<string | null> {
   const sessionShots = await shotRepo.forSession(sessionId);
   const idx = sessionShots.findIndex((s) => s.id === shot.id);
@@ -1246,7 +1191,8 @@ async function checkOneVariable(shot: Shot, sessionId: string): Promise<string |
   const changes: string[] = [];
   if (Math.abs(shot.grindSetting - prev.grindSetting) > 0.01) changes.push('דרגת טחינה');
   if (Math.abs(shot.doseGrams - prev.doseGrams) > 0.3) changes.push('מנת קפה');
-  if (Math.abs(shot.yieldGrams - prev.yieldGrams) > 3) changes.push('Yield');
+  if (shot.yieldStopGrams && prev.yieldStopGrams
+    && Math.abs(shot.yieldStopGrams - prev.yieldStopGrams) > 1) changes.push('נקודת העצירה');
   if (shot.machineTemp !== prev.machineTemp) changes.push('טמפרטורה');
   if (shot.basketType !== prev.basketType) changes.push('סלסלה');
 

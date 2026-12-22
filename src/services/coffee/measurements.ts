@@ -20,7 +20,7 @@ export function median(xs: number[]): number {
 }
 
 // null כשהעצירה לא נמדדה, או כשהערך הישן אינו אפשרי
-export function measuredStop(s: Shot): number | null {
+export function measuredStop(s: Pick<Shot, 'yieldStopGrams' | 'yieldGrams'>): number | null {
   const stop = s.yieldStopGrams;
   return stop != null && stop > 0 && stop <= s.yieldGrams ? stop : null;
 }
@@ -35,7 +35,9 @@ export interface ShotMetrics {
   flow: number | null; // גרם לשנייה בזמן שהמשאבה עבדה
 }
 
-export function shotMetrics(s: Shot): ShotMetrics {
+export function shotMetrics(
+  s: Pick<Shot, 'doseGrams' | 'yieldStopGrams' | 'yieldGrams' | 'brewTimeSec'>,
+): ShotMetrics {
   const stop = measuredStop(s);
   return {
     dose: s.doseGrams,

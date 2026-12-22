@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Shot } from '../domain/types';
-import { dialInStepLine } from './labels';
+import { dialInStepLine, formatDateTime } from './labels';
 
 // מסלול הכיול — כיול הוא רצף, ומסך שמראה פריים אחד ממנו מסתיר את ההיגיון.
 // כל שורה: מה הוזן, ולאן המוח שלח אחריו. השורה האחרונה מודגשת.
@@ -56,13 +56,17 @@ const VS_OPTIONS = [
   { value: 'better' as const, label: 'טוב יותר' },
 ];
 
-export function VsPreviousPicker({ value, onChange }: {
+export function VsPreviousPicker({ value, onChange, previous }: {
+  previous: Shot | null; // השוט שמולו משווים: הקודם מאותה שקית
   value: 'better' | 'same' | 'worse' | null;
   onChange: (v: 'better' | 'same' | 'worse' | null) => void;
 }) {
+  if (!previous) return null;
   return (
     <div className="vs-prev">
-      <span className="vs-prev-label">לעומת השוט הקודם</span>
+      <span className="vs-prev-label">
+        לעומת השוט הקודם ({formatDateTime(previous.createdAt)}, טחינה {previous.grindSetting})
+      </span>
       <div className="chips" role="group" aria-label="השוואה לשוט הקודם">
         {VS_OPTIONS.map((o) => (
           <button

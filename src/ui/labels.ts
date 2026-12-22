@@ -1,4 +1,6 @@
-import type { MachineTempSetting, QualityLevel, RoastLevel, Shot, TasteTag } from '../domain/types';
+import type {
+  AiAdvice, FlowSeen, MachineTempSetting, QualityLevel, RoastLevel, Shot, Strength, TasteTag,
+} from '../domain/types';
 
 export const TASTE_LABELS: Record<TasteTag, string> = {
   sour: 'חמוץ',
@@ -9,6 +11,18 @@ export const TASTE_LABELS: Record<TasteTag, string> = {
   watery: 'מימי',
   flat: 'חסר מתיקות',
   other: 'אחר',
+};
+
+export const STRENGTH_LABELS: Record<Strength, string> = {
+  thin: 'דליל',
+  right: 'בדיוק',
+  strong: 'חזק מדי',
+};
+
+export const FLOW_LABELS: Record<FlowSeen, string> = {
+  even: 'אחידה',
+  spurting: 'התיזה',
+  'one-sided': 'נטתה לצד אחד',
 };
 
 export const VS_PREVIOUS_LABELS: Record<'better' | 'same' | 'worse', string> = {
@@ -37,6 +51,16 @@ export const ROAST_LEVELS: { value: RoastLevel; label: string }[] = [
   { value: 'medium-dark', label: 'בינונית-כהה' },
   { value: 'dark', label: 'כהה' },
 ];
+
+// המנוע החדש נותן שלוש רמות, המלצות ישנות נשמרו עם אחוז
+export function confidenceText(a: Pick<AiAdvice, 'confidenceLevel' | 'confidencePct'>): string {
+  switch (a.confidenceLevel) {
+    case 'high': return 'ביטחון גבוה';
+    case 'medium': return 'ביטחון בינוני';
+    case 'low': return 'ביטחון נמוך';
+    default: return `ביטחון ${a.confidencePct ?? 0}%`;
+  }
+}
 
 export function formatDate(iso: string | null): string {
   if (!iso) return '—';

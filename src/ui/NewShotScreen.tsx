@@ -24,7 +24,7 @@ import type { Screen } from '../App';
 type Step = 'setup' | 'brew' | 'results' | 'coach';
 
 // טיוטה אוטומטית של הטופס — מגנה מאיבוד נתונים אם iOS הורג את האפליקציה
-const DRAFT_KEY = 'shot-draft-v1';
+const DRAFT_KEY = 'shot-draft-v2'; // v1 החזיקה מדידות שהועתקו מהשוט הקודם
 const DRAFT_MAX_AGE_MS = 12 * 60 * 60 * 1000; // 12 שעות
 
 // ---- צליל התראה לטיימר (Web Audio) ----
@@ -186,6 +186,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   const draftReadyRef = useRef(false);
   useEffect(() => {
     try {
+      localStorage.removeItem('shot-draft-v1');
       const raw = localStorage.getItem(DRAFT_KEY);
       if (raw) {
         const d = JSON.parse(raw);
@@ -302,10 +303,17 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     }).recommendation;
   }
 
+  // ממלאים את הטחינה רק כשהמטחנה כבר עומדת על הדרגה הרצויה. אחרת השדה נשאר ריק,
+  // כדי שיירשם מה שכוונן בפועל ולא מה שהומלץ או מה שהיה קודם
+  function fillGrind(wanted: number | null, gId: string | undefined) {
+    const standing = shots.find((s) => s.grinderId === gId)?.grindSetting;
+    setGrindSetting(wanted !== null && wanted === standing ? String(standing) : '');
+  }
+
   function applySettings(s: Shot) {
     setGrinderId(s.grinderId);
     setDose(String(s.doseGrams));
-    setGrindSetting(String(s.grindSetting));
+    fillGrind(s.grindSetting, s.grinderId);
     setTemp(s.machineTemp);
     setBasketType(s.basketType);
     setPortafilterType(s.portafilterType);
@@ -338,6 +346,10 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
       setRestoreWarning('הפולים או השקית של השוט האחרון כבר לא פתוחים. בחר פולים ושקית כדי להתחיל.');
       return;
     }
+    if (lastShot.choked) {
+      setRestoreWarning('השוט האחרון נחנק, ולכן אין טעם לחזור עליו. התחל שוט רגיל כדי לקבל המלצה.');
+      return;
+    }
     applyLastShot();
     clearResults();
     setRecommendation(repeatShot(lastShot, base,
@@ -355,16 +367,13 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     setShowTasteDetail(false); setShowEquipment(false);
   }
 
-  function computeRecommendation(freshStart = false) {
+  function computeRecommendation() {
     const rec = recommendationFor(selectedBean, selectedBag, currentGrinderId);
     if (!rec) return;
     setRecommendation(rec);
-    if (freshStart || grindSetting === '') {
-      // המטחנה כבר עומדת על הדרגה המומלצת: ממלאים. צריך להזיז אותה: משאירים ריק,
-      // כדי שיירשם מה שכוונן בפועל ולא מה שהומלץ או מה שהיה קודם
-      const standing = shots.find((s) => s.grinderId === currentGrinderId)?.grindSetting;
-      setGrindSetting(rec.grindSetting !== null && rec.grindSetting === standing ? String(standing) : '');
-    }
+    fillGrind(rec.grindSetting, currentGrinderId);
+    // ייתכן שהשקית התחלפה, ואז "השוט הקודם" הוא שוט אחר
+    setVsPrevious(null);
     setTemp(rec.machineTemp);
     goStep('brew');
   }
@@ -372,9 +381,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   async function saveShot() {
     if (!selectedBean || !selectedBag || !user || saving) return;
     if (check.missing.length > 0 || check.errors.length > 0) return;
-    const warnings = check.warnings.join('|');
-    if (warnings && warnings !== seenWarnings) {
-      setSeenWarnings(warnings);
+    if (warningKey && warningKey !== seenWarnings) {
+      setSeenWarnings(warningKey);
       return;
     }
     // ציוד עלול לחסר (DB רוקן / נמחק) — לא נותנים לגישה לזרוק שגיאת "אחסון" מטעה
@@ -583,6 +591,9 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     { dose, stop: yieldStop, stopNotMeasured, final: yieldGrams, time: brewTime, grind: grindSetting },
     { usualDose: recommendation?.doseGrams || user?.defaultDoseGrams || 16, rating, choked },
   );
+  // האישור תקף למספרים האלה בלבד. כל שינוי בהם מבקש אישור מחדש
+  const warningKey = check.warnings.length > 0
+    ? [dose, yieldStop, stopNotMeasured, yieldGrams, brewTime, ...check.warnings].join('|') : '';
 
   // כיוון אנימציית הכניסה של השלב הנוכחי (key מפעיל אותה מחדש בכל מעבר)
   const stepAnim = stepDirRef.current === 'back' ? 'step-back' : 'step-fwd';
@@ -778,7 +789,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
       </>
     );
 
-    const asking = seenWarnings !== '' && seenWarnings === check.warnings.join('|');
+    const asking = warningKey !== '' && seenWarnings === warningKey;
     const saveArea = (
       <>
         {saveError && (
@@ -1168,7 +1179,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
                 setAdvice(null); setMultiVarWarning(null); setSavedShotId(null); setMarkedFavorite(false);
                 setBeanRecord(null); setThinking(false); setCelebrate(false);
                 setDialInSession(null); setDialInClosed(null);
-                computeRecommendation(true);
+                computeRecommendation();
               }}
             >
               <CupIcon size={19} /> שוט נוסף

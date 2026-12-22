@@ -18,43 +18,49 @@ export function AdviceBasis({ advice }: { advice: AiAdvice }) {
 }
 
 // הצעת עצירה לא משנה דבר עד שלוחצים. קבלה חלה על הפולים, דחייה על השקית
-export function StopOffer({ offer, bean, bag, fixedStop }: {
+export function StopOffer({ offer, bean, bag, fixedStop, onAnswer }: {
   offer: { from: number; to: number };
   bean: Bean;
   bag: Bag;
   fixedStop: number; // העצירה הקבועה מההגדרות
+  onAnswer?: (bean: Bean, bag: Bag) => void; // אחרי הכתיבה, עם הרשומות המעודכנות
 }) {
-  const [answer, setAnswer] = useState<'yes' | 'no' | null>(null);
-  if (answer) {
-    return (
-      <p className="small" role="status">
-        {answer === 'yes'
-          ? `נקבע: עצירה ב-${offer.to} גרם בפולים האלה. חזור על אותן הגדרות.`
-          : `נשארים ב-${offer.from} גרם. לא תוצע עצירה אחרת בשקית הזו.`}
-      </p>
-    );
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  // אחרי הצלחה הכפתורים נשארים נעולים: ההמלצה המעודכנת כבר בלי ההצעה
+  async function answer(accept: boolean) {
+    setBusy(true);
+    setFailed(false);
+    // חזרה לעצירה הקבועה נשמרת כ"אין עצירה מיוחדת", כדי שתעקוב אחרי ההגדרות
+    const nextBean = accept
+      ? { ...bean, acceptedStopGrams: offer.to === fixedStop ? null : offer.to }
+      : bean;
+    const nextBag = accept ? bag : { ...bag, stopOfferDeclined: true };
+    try {
+      if (accept) await beanRepo.put(nextBean);
+      else await bagRepo.put(nextBag);
+    } catch {
+      setBusy(false);
+      setFailed(true);
+      return;
+    }
+    onAnswer?.(nextBean, nextBag);
   }
+
   return (
-    <div className="btn-row">
-      <button
-        className="btn" style={{ flex: 1 }}
-        onClick={async () => {
-          // חזרה לעצירה הקבועה נשמרת כ"אין עצירה מיוחדת", כדי שתעקוב אחרי ההגדרות
-          await beanRepo.put({ ...bean, acceptedStopGrams: offer.to === fixedStop ? null : offer.to });
-          setAnswer('yes');
-        }}
-      >
-        עצור ב-{offer.to} גרם
-      </button>
-      <button
-        className="btn secondary"
-        onClick={async () => {
-          await bagRepo.put({ ...bag, stopOfferDeclined: true });
-          setAnswer('no');
-        }}
-      >
-        השאר {offer.from}
-      </button>
-    </div>
+    <>
+      <div className="btn-row">
+        <button className="btn" style={{ flex: 1 }} disabled={busy} onClick={() => answer(true)}>
+          עצור ב-{offer.to} גרם
+        </button>
+        <button className="btn secondary" disabled={busy} onClick={() => answer(false)}>
+          השאר {offer.from}
+        </button>
+      </div>
+      {failed && (
+        <p className="small" role="alert" style={{ color: 'var(--bad)' }}>התשובה לא נשמרה. נסה שוב.</p>
+      )}
+    </>
   );
 }

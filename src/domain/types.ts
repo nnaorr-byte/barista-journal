@@ -240,7 +240,7 @@ export interface DialInState {
   phaseStep: 1 | 2 | 3 | 4; // במנוע החדש 1 עד 3
   phaseLabel: string;
   shotIndex: number; // כמה שוטים נעשו בסשן הזה, כולל הנוכחי
-  readyToConfirm: boolean; // יש שוט טוב מספיק — אפשר לאשר את המתכון
+  readyToConfirm: boolean; // יש מתכון מאושר: שני שוטים טובים באותן הגדרות
   targetYieldGrams?: number; // רק במנוע הישן
   lockedDoseGrams: number;
   sweetSpotBestShotId?: ID | null; // רק במנוע הישן

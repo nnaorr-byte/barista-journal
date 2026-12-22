@@ -8,7 +8,8 @@ import { checkShot, parseNumber } from '../services/shotForm';
 import { shotMetrics } from '../services/coffee/measurements';
 import { sessionRecipe, shotToKeep } from '../services/coffee/dialIn';
 import { startRecipe } from '../services/coffee/start';
-import { DEFAULT_STOP_GRAMS } from '../services/coffee/target';
+import { beanStop, DEFAULT_STOP_GRAMS } from '../services/coffee/target';
+import { isAnalyzable } from '../services/shotFilter';
 import type {
   AiAdvice, Bag, DialInSession, FlowSeen, MachineTempSetting, QualityLevel, Shot, ShotRecommendation, Strength, TasteTag,
 } from '../domain/types';
@@ -162,11 +163,13 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   const [saving, setSaving] = useState(false);
   // כשל שמירה (מכסת אחסון, מצב פרטי) — לעולם לא שקט: הטיוטה נשמרת ומוצגת שגיאה
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [savedShotId, setSavedShotId] = useState<string | null>(null);
+  const [savedShot, setSavedShot] = useState<Shot | null>(null);
   const [markedFavorite, setMarkedFavorite] = useState(false);
   // סשן הכיול הפעיל של השוט שנשמר — נסגר רק בלחיצה של המשתמש
   const [dialInSession, setDialInSession] = useState<DialInSession | null>(null);
   const [dialInClosed, setDialInClosed] = useState<'done' | 'stopped' | null>(null);
+  // מונע לחיצה כפולה על סיום או עצירה של הכיול
+  const [closing, setClosing] = useState(false);
   // שוטי הסשן מהישן לחדש — מזינים את מסלול הכיול בכרטיס ההמלצה
   const [dialInShots, setDialInShots] = useState<Shot[]>([]);
   // רגעי delight ב-Coach: הבזק "חשיבה", חגיגת שוט מושלם, שיא אישי לפולים
@@ -429,7 +432,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
         rating,
         vsPrevious,
       });
-      setSavedShotId(shot.id);
+      setSavedShot(shot);
       setMarkedFavorite(false);
 
       // בדיקת "משתנה אחד בלבד" מול השוט הקודם באותו סשן
@@ -478,27 +481,37 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   // ---- סגירת הכיול: החלטה של המשתמש, לא של המנוע ----
   async function confirmDialIn() {
     if (!dialInSession || !user || !selectedBean) return;
-    const sessionShots = await shotRepo.forSession(dialInSession.id);
-    const last = sessionShots[sessionShots.length - 1];
-    const grinder = grinders.find((g) => g.id === last?.grinderId);
-    const recipe = last && grinder
-      ? sessionRecipe({ shot: last, sessionShots, user, bean: selectedBean, grinder })
-      : null;
-    const chosen = shotToKeep(sessionShots, recipe);
-    if (!chosen) return;
-    // מתכון אחד לכל פולים — מסירים סימון קודם
-    const prev = shots.filter((s) => s.beanId === chosen.beanId && s.favorite);
-    for (const p of prev) await shotRepo.put({ ...p, favorite: false });
-    await shotRepo.put({ ...chosen, favorite: true });
-    await dialInRepo.complete(dialInSession, chosen.id);
-    setDialInClosed('done');
-    setMarkedFavorite(true);
+    setClosing(true);
+    try {
+      const sessionShots = await shotRepo.forSession(dialInSession.id);
+      const last = sessionShots[sessionShots.length - 1];
+      const grinder = grinders.find((g) => g.id === last?.grinderId);
+      const recipe = last && grinder
+        ? sessionRecipe({ shot: last, sessionShots, user, bean: selectedBean, grinder })
+        : null;
+      const chosen = shotToKeep(sessionShots, recipe);
+      if (!chosen) return;
+      // מתכון אחד לכל פולים — מסירים סימון קודם
+      const prev = shots.filter((s) => s.beanId === chosen.beanId && s.favorite);
+      for (const p of prev) await shotRepo.put({ ...p, favorite: false });
+      await shotRepo.put({ ...chosen, favorite: true });
+      await dialInRepo.complete(dialInSession, chosen.id);
+      setDialInClosed('done');
+      setMarkedFavorite(true);
+    } finally {
+      setClosing(false);
+    }
   }
 
   async function stopDialIn() {
     if (!dialInSession) return;
-    await dialInRepo.abandon(dialInSession);
-    setDialInClosed('stopped');
+    setClosing(true);
+    try {
+      await dialInRepo.abandon(dialInSession);
+      setDialInClosed('stopped');
+    } finally {
+      setClosing(false);
+    }
   }
 
   // מחיקת טיוטה משוחזרת והתחלה מאפס
@@ -926,6 +939,10 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   // --- שלב 4: AI Coach ---
   if (step === 'coach' && advice) {
     const toneClass = { good: 'balanced', warn: 'under', bad: 'over', info: 'unclear' }[advice.tone];
+    // "השינוי הבא" רק כשבאמת משנים משהו
+    const nextStep = advice.changeKind === 'grind' || advice.changeKind === 'temp'
+      ? `השינוי הבא: ${advice.changeLabel}`
+      : advice.changeLabel;
 
     // הבזק "חשיבה" קצר לפני חשיפת ההמלצה (רגע delight — לא עיכוב אמיתי)
     if (thinking) {
@@ -961,7 +978,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
             {advice.dialIn ? ' כיול הפולים — ההמלצה לשוט הבא' : ' ההמלצה לשוט הבא'}
           </h2>
           <p className="sr-only" role="status">
-            הניתוח מוכן: {advice.changeKind === 'none' ? 'שמור על המתכון' : `השינוי הבא — ${advice.changeLabel}`}
+            הניתוח מוכן: {advice.changeKind === 'none' ? 'שמור על המתכון' : nextStep}
           </p>
           {advice.dialIn && (
             <div className="dial-in-strip">
@@ -1000,7 +1017,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
           <div className={`coach-verdict ${toneClass}`} style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
             {advice.changeKind === 'none'
               ? <><CheckIcon size={20} /> שמור על המתכון — אין מה לשנות</>
-              : `השינוי הבא: ${advice.changeLabel}`}
+              : nextStep}
           </div>
 
           {multiVarWarning && (
@@ -1017,6 +1034,16 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
             <StopOffer
               offer={advice.stopOffer} bean={selectedBean} bag={selectedBag}
               fixedStop={user?.preferredStopGrams ?? DEFAULT_STOP_GRAMS}
+              onAnswer={(bean, bag) => {
+                if (!user) return;
+                // השאילתה החיה עלולה עדיין לא לכלול את השוט שזה עתה נשמר
+                const known = !savedShot || shots.some((s) => s.id === savedShot.id)
+                  ? shots : [savedShot, ...shots];
+                const again = nextShotRecommendation({
+                  user, bean, bag, bags: allBags, shots: known, grinders, sessions, grinderId: currentGrinderId,
+                }).advice;
+                if (again) setAdvice(again);
+              }}
             />
           )}
           <div className="coach-section">
@@ -1027,18 +1054,26 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
           {/* סיום הכיול — רק בלחיצה שלך. המנוע ממליץ, לא סוגר. */}
           {advice.dialIn && dialInSession && !dialInClosed && (
             <div className="dial-in-close">
-              <button
-                className={`btn block ${advice.dialIn.readyToConfirm ? '' : 'secondary'}`}
-                onClick={confirmDialIn}
-              >
-                <StarIcon size={18} /> זה המתכון — סיים את הכיול
-              </button>
-              <p className="muted small" style={{ margin: '6px 0 0' }}>
-                {advice.dialIn.readyToConfirm
-                  ? 'שני שוטים טובים באותן הגדרות. אישור ישמור אותן כמתכון של הפולים האלה ויסגור את הכיול.'
-                  : 'אפשר לסגור בכל רגע. עדיין אין שני שוטים טובים באותן הגדרות, ולכן יישמר השוט הטוב ביותר בכיול.'}
-              </p>
-              <button className="btn secondary block" style={{ marginTop: 8 }} onClick={stopDialIn}>
+              {/* בלי אף שוט מדיד אין מה לשמור כמתכון */}
+              {dialInShots.some(isAnalyzable) && (
+                <>
+                  <button
+                    className={`btn block ${advice.dialIn.readyToConfirm ? '' : 'secondary'}`}
+                    disabled={closing}
+                    onClick={confirmDialIn}
+                  >
+                    <StarIcon size={18} /> זה המתכון — סיים את הכיול
+                  </button>
+                  <p className="muted small" style={{ margin: '6px 0 0' }}>
+                    {advice.dialIn.readyToConfirm
+                      ? 'שני שוטים טובים באותן הגדרות. אישור ישמור אותן כמתכון של הפולים האלה ויסגור את הכיול.'
+                      : `אפשר לסגור בכל רגע. עדיין אין מתכון מאושר: צריך שני שוטים באותן הגדרות, בדירוג 8 ומעלה ובלי תלונה, שנעצרו ליד ${
+                        user && selectedBean ? beanStop(user, selectedBean) : DEFAULT_STOP_GRAMS
+                      } גרם. אם תסיים עכשיו, יישמר השוט בדירוג הגבוה ביותר.`}
+                  </p>
+                </>
+              )}
+              <button className="btn secondary block" style={{ marginTop: 8 }} disabled={closing} onClick={stopDialIn}>
                 עצור את הכיול בלי לשמור מתכון
               </button>
             </div>
@@ -1054,13 +1089,13 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
             </div>
           )}
 
-          {savedShotId && !advice.dialIn && (
+          {savedShot && !advice.dialIn && (
             <button
               className={`btn block ${markedFavorite ? 'secondary' : ''}`}
               style={{ marginTop: 12 }}
               disabled={markedFavorite}
               onClick={async () => {
-                const shot = await shotRepo.get(savedShotId);
+                const shot = await shotRepo.get(savedShot.id);
                 if (!shot) return;
                 // מתכון אחד לכל פולים — מסירים סימון קודם
                 const prev = shots.filter((s) => s.beanId === shot.beanId && s.favorite);
@@ -1080,7 +1115,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
               onClick={() => {
                 // שוט נוסף עם אותם פולים — איפוס תוצאות בלבד
                 clearResults(); setQuick(false);
-                setAdvice(null); setMultiVarWarning(null); setSavedShotId(null); setMarkedFavorite(false);
+                setAdvice(null); setMultiVarWarning(null); setSavedShot(null); setMarkedFavorite(false);
                 setBeanRecord(null); setThinking(false); setCelebrate(false);
                 setDialInSession(null); setDialInClosed(null);
                 computeRecommendation();

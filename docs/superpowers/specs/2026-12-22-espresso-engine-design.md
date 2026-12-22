@@ -1,11 +1,10 @@
 # Espresso engine redesign
 
-Status: approved by Naor on 2026-12-22. The engine and its
-replay tool are implemented (part 1). No screen uses them yet (part 2).
+Status: approved by Naor on 2026-12-22 and implemented. Every screen uses this engine.
 Date: 2026-12-22
 
-Once approved, this document replaces `docs/Espresso_AI_Engine_Guide.md` and
-`docs/DIAL_IN_ENGINE.md` as the source of truth for recommendations.
+This document is the source of truth for recommendations. It replaced the two older
+guides, which are in the git history.
 
 ## 1. Goal
 
@@ -333,8 +332,13 @@ New folder `src/services/coffee/`, pure functions with no database or UI access:
 | `decide.ts` | Section 4, returning one change with its basis |
 | `confidence.ts` | Section 7 |
 
-- `aiEngine.ts`, `dialInEngine.ts`, `recommendation.ts` and `targetWindow.ts` are
-  retired once all screens have moved.
+- `context.ts`, `start.ts`, `dialIn.ts`, `explain.ts` and `summary.ts` connect the engine
+  to the screens: the target of each shot, the first shot of a bag, the dial-in stages,
+  all Hebrew wording, and the figures of the data screens.
+- `aiEngine.ts`, `dialInEngine.ts`, `recommendation.ts` and `targetWindow.ts` are retired.
+- The newest shot of an open bag shows live advice. Every other shot shows what was said
+  at the time, or, when nothing was saved, what this engine says about it.
+- The reliability score counts only this engine. Older advice is shown apart.
 - `nextShot.ts` stays as the single entry point for all screens.
 - Freshness, stock, costs, backup and maintenance do not change.
 

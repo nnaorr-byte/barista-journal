@@ -156,9 +156,6 @@ export interface Shot {
 export function shotRatio(s: Pick<Shot, 'doseGrams' | 'yieldGrams'>): number {
   return s.doseGrams > 0 ? s.yieldGrams / s.doseGrams : 0;
 }
-export function shotFlowRate(s: Pick<Shot, 'yieldGrams' | 'brewTimeSec'>): number {
-  return s.brewTimeSec > 0 ? s.yieldGrams / s.brewTimeSec : 0;
-}
 
 // --- המלצת מוח ה-AI (נשמרת עם כל שוט) ---
 
@@ -289,22 +286,8 @@ export interface ShotRecommendation {
   ratio: number;
   grindSetting: number | null; // null אם אין היסטוריה למטחנה
   machineTemp: MachineTempSetting;
-  confidence: 'rules' | 'low' | 'medium' | 'high'; // כללי / 1-4 שוטים / 5-14 / 15+
+  confidence: 'rules' | 'low' | 'medium' | 'high'; // rules = נקודת פתיחה, אין עדיין שוט לשפוט
   basedOnShots: number;
   reasons: string[]; // הסברים בעברית
   beanNotes: string[]; // הערות מהיסטוריה של הפולים האלה
-}
-
-export type ExtractionVerdict = 'under' | 'over' | 'balanced' | 'channeling' | 'unclear';
-
-export interface CoachAdvice {
-  verdict: ExtractionVerdict;
-  verdictLabel: string;
-  explanation: string; // למה הגענו למסקנה
-  changeVariable: string; // המשתנה היחיד לשינוי
-  changeInstruction: string; // מה בדיוק לעשות
-  whyThisVariable: string;
-  doNotChange: string[]; // מה לא לגעת בו
-  nextShotPreview: string; // איך ייראה הניסיון הבא
-  oneVariableReminder: string;
 }

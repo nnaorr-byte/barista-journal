@@ -1,5 +1,5 @@
 import type { MaintenanceEvent, MaintenanceKind, MaintenanceRule } from '../domain/types';
-import { daysSince } from './recommendation';
+import { daysSince } from './dates';
 
 // כללי תחזוקה מותאמים ל-DeLonghi EC685 (מכונה ביתית, שימוש יומי)
 // ולמטחנות ביתיות.

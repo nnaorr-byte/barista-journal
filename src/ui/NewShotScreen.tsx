@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { bagRepo, dialInRepo, shotRepo } from '../db/repositories';
-import { confidenceLabel } from '../services/recommendation';
 import { nextShotRecommendation, repeatShot } from '../services/nextShot';
 import { checkShot, parseNumber } from '../services/shotForm';
 import { isPressurized, shotMetrics } from '../services/coffee/measurements';
@@ -14,7 +13,7 @@ import type {
   AiAdvice, Bag, DialInSession, FlowSeen, MachineTempSetting, QualityLevel, Shot, ShotRecommendation, Strength, TasteTag,
 } from '../domain/types';
 import { Chips, CountUp, DialInLadder, Field, RatingPicker, ScreenSkeleton, StatTile, VsPreviousPicker } from './components';
-import { QUALITY_LABELS, TASTE_LABELS, TEMP_LABELS } from './labels';
+import { QUALITY_LABELS, TASTE_LABELS, TEMP_LABELS, recommendationConfidence } from './labels';
 import { BoltIcon, BrainIcon, CheckIcon, ChevronDownIcon, ClipboardIcon, CupIcon, PlusIcon, SaveIcon, StarIcon, TargetIcon, TimerIcon, TrophyIcon, WarnIcon } from './icons';
 import { Celebration } from './Celebration';
 import { AdviceBasis, StopOffer } from './AdviceParts';
@@ -1355,11 +1354,11 @@ function BrewStep({
           )}
         </div>
         <p className="muted small" style={{ marginTop: 8 }}>
-          {confidenceLabel(recommendation.confidence, recommendation.basedOnShots)}
+          {recommendationConfidence(recommendation)}
         </p>
         {recommendation.reasons.length > 0 && (
           <>
-            {/* השורה הראשית (בד"כ שורת המוח 🧠) תמיד גלויה — השאר מתקפל */}
+            {/* השורה הראשית תמיד גלויה — השאר מתקפל */}
             <p className="muted small" style={{ margin: '4px 0' }}>• {recommendation.reasons[0]}</p>
             {recommendation.reasons.length > 1 && (
               <details className="why-details">

@@ -1,9 +1,6 @@
 import { isAbsolute, relative, sep } from 'node:path';
 import type { Bag, Bean, Grinder, Shot, UserProfile } from '../../domain/types';
-import { computeAgingSlope, computeRepeatability, roastAgeDays } from '../aging';
-import { aiRecommend } from '../aiEngine';
 import { isAnalyzable } from '../shotFilter';
-import { computeTargetWindow } from '../targetWindow';
 import { prepSpread } from './consistency';
 import { decide, type Change, type Decision } from './decide';
 import { learnGrinderResponse, sameNumbering } from './grinderResponse';
@@ -11,7 +8,7 @@ import { comparableTime, isPressurized, measuredStop, median, round1, shotMetric
 import { DEFAULT_STOP_GRAMS, DEFAULT_TIME_MAX_SEC, DEFAULT_TIME_MIN_SEC } from './target';
 import { isGoodShot } from './taste';
 
-// כלי פיתוח: מריץ את שני המנועים על יומן מיוצא. לא מיובא מהאפליקציה.
+// כלי פיתוח: מריץ את המנוע על יומן מיוצא. לא מיובא מהאפליקציה.
 
 export interface Journal {
   user: UserProfile;
@@ -52,9 +49,10 @@ export function withDialReset(j: Journal, at: string | undefined): Journal {
   return { ...j, grinders: j.grinders.map((g) => ({ ...g, dialResetAt: at })) };
 }
 
-export type Direction = 'finer' | 'coarser' | 'more yield' | 'less yield' | 'hotter' | 'cooler' | 'no change';
+export type Direction =
+  | 'finer' | 'coarser' | 'more yield' | 'less yield' | 'hotter' | 'cooler' | 'go back' | 'no change';
 
-function newDirection(c: Change): Direction | 'go back' {
+function directionOf(c: Change): Direction {
   switch (c.kind) {
     case 'grind': return c.direction;
     case 'temp': return c.to === 'high' || c.from === 'low' ? 'hotter' : 'cooler';
@@ -64,46 +62,10 @@ function newDirection(c: Change): Direction | 'go back' {
   }
 }
 
-function oldDirection(shot: Shot, j: Journal): { before: Direction | 'error'; error?: string } {
-  const bag = j.bags.find((b) => b.id === shot.bagId);
-  const bean = j.beans.find((b) => b.id === shot.beanId);
-  const history = j.shots.filter((s) => s.createdAt <= shot.createdAt
-    && s.beanId === shot.beanId && s.grinderId === shot.grinderId);
-  // כמו באפליקציה: כל שוטי השקית עד השוט הנשפט, מכל המטחנות
-  const inBag = j.shots.filter((s) => s.bagId === shot.bagId && s.createdAt <= shot.createdAt);
-  const age = roastAgeDays(shot, bag);
-  try {
-    const t = aiRecommend({
-      lastShot: shot,
-      beanShots: history,
-      grinder: j.grinders.find((g) => g.id === shot.grinderId),
-      roastAgeDays: age,
-      targetWindow: computeTargetWindow({
-        roastLevel: bean?.roastLevel ?? 'medium', roastAgeDays: age, beanShots: history,
-      }),
-      prepSpread: bag ? computeRepeatability(inBag, [bag], computeAgingSlope(inBag, [bag])) : null,
-    }).targets;
-    if (Math.abs(t.grindSetting - shot.grindSetting) > 0.01) {
-      return { before: t.grindSetting < shot.grindSetting ? 'finer' : 'coarser' };
-    }
-    if (t.machineTemp && t.machineTemp !== shot.machineTemp) {
-      return { before: t.machineTemp === 'high' || shot.machineTemp === 'low' ? 'hotter' : 'cooler' };
-    }
-    if (Math.abs(t.yieldGrams - shot.yieldGrams) >= 0.5) {
-      return { before: t.yieldGrams > shot.yieldGrams ? 'more yield' : 'less yield' };
-    }
-    return { before: 'no change' };
-  } catch (e) {
-    return { before: 'error', error: e instanceof Error ? e.message : String(e) };
-  }
-}
-
 export interface ReplayRow {
   shot: Shot;
   decision: Decision;
-  before: Direction | 'error';
-  error?: string; // ההודעה של המנוע הישן כשנפל
-  after: Direction | 'go back';
+  direction: Direction;
 }
 
 export function replay(j: Journal): { rows: ReplayRow[]; skipped: number } {
@@ -118,7 +80,7 @@ export function replay(j: Journal): { rows: ReplayRow[]; skipped: number } {
       continue;
     }
     const decision = decide({ shot, shots: j.shots, user: j.user, bean, bag, bags: j.bags, grinder });
-    rows.push({ shot, decision, ...oldDirection(shot, j), after: newDirection(decision.change) });
+    rows.push({ shot, decision, direction: directionOf(decision.change) });
   }
   return { rows, skipped };
 }
@@ -132,11 +94,11 @@ export function possibleCopies(shots: Shot[]): Shot[] {
 }
 
 // הכיוון ולצדו הערך המוצע
-function suggestion({ decision: d, after }: ReplayRow): string {
+function suggestion({ decision: d, direction }: ReplayRow): string {
   const c = d.change;
-  if (c.kind === 'grind' || c.kind === 'temp' || c.kind === 'offer-stop') return `${after} ${c.from} > ${c.to}`;
-  if (c.kind === 'go-back') return `${after} ${d.next.grind}, ${d.next.temp}`;
-  return after;
+  if (c.kind === 'grind' || c.kind === 'temp' || c.kind === 'offer-stop') return `${direction} ${c.from} > ${c.to}`;
+  if (c.kind === 'go-back') return `${direction} ${d.next.grind}, ${d.next.temp}`;
+  return direction;
 }
 
 const ISRAEL_TIME = new Intl.DateTimeFormat('sv-SE', {
@@ -172,8 +134,6 @@ export function replayReport(j: Journal): string {
     return p ? [p.sdSec] : [];
   });
   const resets = j.grinders.flatMap((g) => g.dialResetAt ?? []);
-  const errors = rows.filter((r) => r.before === 'error').length;
-  const differs = (r: ReplayRow) => r.before !== 'error' && r.before !== r.after;
   const copies = possibleCopies(j.shots);
   const when = (s: Shot) => ISRAEL_TIME.format(new Date(s.createdAt));
 
@@ -192,9 +152,6 @@ export function replayReport(j: Journal): string {
       return `- Grinder "${g.name}": ${r ? `${round1(r.secPerStep)} s per step, ${r.shots} shots` : 'not learned'}`;
     }),
     `- Prep spread: ${spreads.length ? `${round1(Math.min(...spreads))}–${round1(Math.max(...spreads))} s SD` : 'no group of 6'}`,
-    `- Different direction: ${rows.filter(differs).length} of ${rows.length - errors}`,
-    `- Old engine errors: ${errors}`,
-    ...(resets.length ? ['- The old engine ignores the dial reset and still compares grind numbers across it'] : []),
     '',
     '## Possible quick-repeat copies',
     '',
@@ -202,8 +159,8 @@ export function replayReport(j: Journal): string {
     '',
     '## Every shot',
     '',
-    '| Date | Bean | Grinder | Grind | Temp | In | Stop | Final | Time | Comparable | Taste | Rating | Old | New | Reason | Confidence |',
-    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+    '| Date | Bean | Grinder | Grind | Temp | In | Stop | Final | Time | Comparable | Taste | Rating | Advice | Reason | Confidence |',
+    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
     ...rows.map((r) => {
       const { shot: s, decision: d } = r;
       const c = d.basis.comparable;
@@ -214,8 +171,7 @@ export function replayReport(j: Journal): string {
         s.grindSetting, s.machineTemp,
         s.doseGrams, measuredStop(s) ?? '-', s.yieldGrams, s.brewTimeSec,
         c.status === 'ok' ? round1(c.sec) : c.status, s.tasteTags.join('+') || '-', s.rating,
-        r.error === undefined ? r.before : `error: ${r.error}`,
-        differs(r) ? `**${suggestion(r)}**` : suggestion(r),
+        suggestion(r),
         d.reason, d.confidence.level,
       ].map(cell).join(' | ')} |`;
     }),

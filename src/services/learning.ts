@@ -114,12 +114,3 @@ export function computeInsights(
     tasteProfile,
   };
 }
-
-// חוזק הלמידה לפי כמות נתונים — קובע כמה ההמלצה נשענת על ההיסטוריה
-export function learningConfidence(relevantShots: number): 'rules' | 'low' | 'medium' | 'high' {
-  if (relevantShots === 0) return 'rules';
-  if (relevantShots < 5) return 'low';
-  if (relevantShots < 15) return 'medium';
-  return 'high';
-}
-

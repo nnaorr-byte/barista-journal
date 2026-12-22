@@ -1,5 +1,5 @@
 import type {
-  AiAdvice, FlowSeen, MachineTempSetting, QualityLevel, RoastLevel, Shot, Strength, TasteTag,
+  AiAdvice, FlowSeen, MachineTempSetting, QualityLevel, RoastLevel, Shot, ShotRecommendation, Strength, TasteTag,
 } from '../domain/types';
 import { STOP_TOLERANCE } from '../services/coffee/consistency';
 import { measuredStop } from '../services/coffee/measurements';
@@ -75,6 +75,12 @@ export function confidenceText(a: Pick<AiAdvice, 'confidenceLevel' | 'confidence
     case 'low': return 'ביטחון נמוך';
     default: return `ביטחון ${a.confidencePct ?? 0}%`;
   }
+}
+
+export function recommendationConfidence(r: Pick<ShotRecommendation, 'confidence' | 'basedOnShots'>): string {
+  return r.confidence === 'rules'
+    ? 'נקודת פתיחה בלבד: אין עדיין שוטים ללמוד מהם בפולים האלה.'
+    : `${confidenceText({ confidenceLevel: r.confidence })} · ${r.basedOnShots} שוטים בפולים האלה`;
 }
 
 export function formatDate(iso: string | null): string {

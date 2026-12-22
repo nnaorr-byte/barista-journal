@@ -81,3 +81,89 @@ describe('explain', () => {
     expect(seen.size).toBeGreaterThanOrEqual(19);
   });
 });
+
+describe('explain: only what the engine checked', () => {
+  const sourCase = { tasteTags: ['sour' as const] };
+  const balancedCase = { tasteTags: ['balanced' as const] };
+
+  it('balanced without a usable time does not claim the time is in range', () => {
+    const noStop = run({ ...balancedCase, yieldStopGrams: null });
+    expect(noStop.decision.reason).toBe('balanced');
+    expect(noStop.advice.diagnosis).toBe('הטעם מאוזן. אין סיבה לשנות.');
+    const pressurized = run({ ...balancedCase, basketType: 'Pressurized' });
+    expect(pressurized.decision.reason).toBe('balanced');
+    expect(pressurized.advice.diagnosis).toBe('הטעם מאוזן. אין סיבה לשנות.');
+  });
+  it('balanced with a measured stop says the time is in range', () => {
+    const { decision, advice } = run({ ...balancedCase, brewTimeSec: 29 });
+    expect(decision.reason).toBe('balanced');
+    expect(advice.diagnosis).toBe('הזמן בטווח והטעם מאוזן. אין סיבה לשנות.');
+  });
+  it('taste missing with a usable time', () => {
+    const { decision, advice } = run({ brewTimeSec: 29 });
+    expect(decision.reason).toBe('taste-missing');
+    expect(advice.diagnosis).toBe('הזמן בסדר, אבל לא נרשם אם הטעם חמוץ, מאוזן או מר, ולכן אין לפי מה לכוון.');
+  });
+  it('taste missing without a usable time', () => {
+    const { decision, advice } = run({ brewTimeSec: 29, yieldStopGrams: null });
+    expect(decision.reason).toBe('taste-missing');
+    expect(advice.diagnosis).toBe('לא נרשם אם הטעם חמוץ, מאוזן או מר, ולכן אין לפי מה לכוון.');
+  });
+  it('taste missing with only the strength recorded uses the same taste sentence', () => {
+    const { decision, advice } = run({ brewTimeSec: 29, strength: 'thin' });
+    expect(decision.reason).toBe('taste-missing');
+    expect(advice.diagnosis).toContain('לא נרשם אם הטעם חמוץ, מאוזן או מר');
+  });
+  it('nothing left after an accepted stop that is still thin speaks only of the stop', () => {
+    const { decision, advice } = run({ ...balancedCase, strength: 'thin', yieldStopGrams: 26, yieldGrams: 29 }, [], { acceptedStopGrams: 26 });
+    expect(decision.reason).toBe('nothing-left');
+    expect(advice.diagnosis).toBe('הטעם: מאוזן, דליל. אין עצירה אחרת להציע בפולים האלה.');
+  });
+  it('pressurized basket with a learned grinder shows no seconds', () => {
+    const { advice } = run({ basketType: 'Pressurized', brewTimeSec: 19, ...sourCase }, learned4);
+    expect(advice.expectedResult).toMatch(/^המטרה: עצירה ב-28 גרם, /);
+    expect(advice.expectedResult).not.toContain('שניות');
+  });
+  it('stopped at 38 g after 28 s gives the range at 28 g and the equivalent time', () => {
+    const { decision, advice } = run({ brewTimeSec: 28, yieldStopGrams: 38, yieldGrams: 41.5 });
+    expect(decision.reason).toBe('too-fast');
+    expect(advice.diagnosis).toBe('מהיר מדי: הטווח שלך הוא 27–32 שניות עד 28 גרם, והשוט הזה שווה ל-22 שניות.');
+  });
+  it('accepted 30 g stop, stopped at 30 g after 15 s: range at 30 g and no equivalent line', () => {
+    const { decision, advice } = run({ brewTimeSec: 15, yieldStopGrams: 30, yieldGrams: 33.5 }, [], { acceptedStopGrams: 30 });
+    expect(decision.reason).toBe('too-fast');
+    expect(advice.diagnosis).toBe('מהיר מדי: הטווח שלך הוא 29–34 שניות עד 30 גרם.');
+    expect(advice.basis).toHaveLength(2);
+  });
+  it('accepted 30 g stop, stopped at 28 g: the equivalent time is given up to 30 g', () => {
+    const { advice } = run({ brewTimeSec: 27, yieldStopGrams: 28, yieldGrams: 31.5 }, [], { acceptedStopGrams: 30 });
+    expect(advice.basis?.[2]).toMatch(/^שווה ערך ל-\d+ שניות עד 30 גרם$/);
+  });
+  it('rated 9 and stopped at 45 g does not say "again"', () => {
+    const far = run({ rating: 9, ...balancedCase, yieldStopGrams: 45, yieldGrams: 48 });
+    expect(far.advice.instruction).not.toContain('שוב');
+    expect(far.advice.instruction).toBe('אל תשנה את ההגדרות. עצור ב-28 גרם.');
+  });
+  it('rated 9 and stopped at 28.5 g does say "again"', () => {
+    const near = run({ rating: 9, ...balancedCase, brewTimeSec: 29, yieldStopGrams: 28.5, yieldGrams: 31.5 });
+    expect(near.advice.instruction).toBe('אל תשנה דבר. עצור שוב ב-28 גרם.');
+  });
+  it('worse than previous with grind and temperature both changed does not claim one change', () => {
+    const { decision, advice } = run({ vsPrevious: 'worse', grindSetting: 14, machineTemp: 'high' }, [shot(19, { machineTemp: 'medium' })]);
+    expect(decision.reason).toBe('worse-than-previous');
+    expect(advice.diagnosis).toBe('סימנת שהשוט יצא פחות טוב מהקודם.');
+  });
+  it('a grinder step of 0.25 shows 9.25, not a rounded value', () => {
+    const fine = { ...grinder, scaleStep: 0.25 };
+    const s = shot(20, { grindSetting: 9.25, brewTimeSec: 19, ...sourCase });
+    const decision = decide({ shot: s, shots: [s], user, bean, bag, bags: [bag], grinder: fine });
+    const advice = explain({ decision, shot: s, grinder: fine, dialIn: null });
+    expect(advice.instruction).toContain('מ-9.25');
+    expect(advice.instruction).not.toContain('9.3');
+  });
+  it('choked: one basis line and the confidence sentence about missing time and weight', () => {
+    const { advice } = run({ choked: true, brewTimeSec: 0, yieldGrams: 0, yieldStopGrams: null });
+    expect(advice.basis).toEqual(['16 גרם נכנס · המכונה נחנקה']);
+    expect(advice.confidenceReasons[0]).toBe('המכונה נחנקה, ולכן אין זמן ומשקל להשוות.');
+  });
+});

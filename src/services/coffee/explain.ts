@@ -1,14 +1,30 @@
 import type { AiAdvice, DialInState, Grinder, MachineTempSetting, Shot } from '../../domain/types';
 import type { Change, Decision, Reason } from './decide';
-import { FIRST_DROPS_SEC, isPressurized, measuredStop, round1 } from './measurements';
+import { STOP_TOLERANCE } from './consistency';
+import { FIRST_DROPS_SEC, isPressurized, measuredStop, round1, round2 } from './measurements';
 import { timerRange, type Target } from './target';
 import { readTaste } from './taste';
 
 // כל הניסוחים של המנוע במקום אחד. המספרים מגיעים מההחלטה, ושום דבר לא מחושב כאן מחדש
 
 const g = (x: number) => String(round1(x));
+// דרגת טחינה בשתי ספרות, כמו שהמנוע מחשב אותה
+const dial = (x: number) => String(round2(x));
 const sec = (x: number) => String(Math.round(x));
 const TEMP: Record<MachineTempSetting, string> = { low: 'נמוכה', medium: 'בינונית', high: 'גבוהה' };
+
+// הזמן של השוט הזה אילו נעצר בעצירה של הפולים. null = הזמן לא מעיד על הזרימה
+function timeAtStop(d: Decision, shot: Shot): number | null {
+  const { comparable, target } = d.basis;
+  if (shot.choked || isPressurized(shot.basketType) || comparable.status !== 'ok') return null;
+  return FIRST_DROPS_SEC + (comparable.sec - FIRST_DROPS_SEC) * (target.stop / target.refStop);
+}
+
+// ", והשוט הזה שווה ל-22 שניות", רק כשהזמן באמת שונה מהזמן שנמדד
+function sameAt(s: Shot, d: Decision): string {
+  const t = timeAtStop(d, s);
+  return t !== null && sec(t) !== sec(d.basis.metrics.time) ? `, והשוט הזה שווה ל-${sec(t)} שניות` : '';
+}
 
 export function rangeText(t: Target): string {
   const r = timerRange(t);
@@ -29,14 +45,20 @@ function complaint(shot: Shot): string {
 }
 
 // "טחן דק יותר: מ-9.5 ל-9.2"
-function changeText(c: Change, d: Decision): string {
+function changeText(c: Change, d: Decision, shot: Shot): string {
   switch (c.kind) {
-    case 'keep': return `אל תשנה דבר. עצור שוב ב-${g(d.next.stop)} גרם.`;
+    case 'keep': {
+      const m = measuredStop(shot);
+      const same = m !== null && Math.abs(m - d.next.stop) <= STOP_TOLERANCE + 1e-6;
+      return same
+        ? `אל תשנה דבר. עצור שוב ב-${g(d.next.stop)} גרם.`
+        : `אל תשנה את ההגדרות. עצור ב-${g(d.next.stop)} גרם.`;
+    }
     case 'repeat': return `חזור על אותן הגדרות ועצור ב-${g(d.next.stop)} גרם.`;
-    case 'grind': return `טחן ${c.direction === 'finer' ? 'דק' : 'גס'} יותר: מ-${g(c.from)} ל-${g(c.to)}. כל השאר נשאר.`;
+    case 'grind': return `טחן ${c.direction === 'finer' ? 'דק' : 'גס'} יותר: מ-${dial(c.from)} ל-${dial(c.to)}. כל השאר נשאר.`;
     case 'temp': return `שנה את הטמפרטורה מ${TEMP[c.from]} ל${TEMP[c.to]}. כל השאר נשאר.`;
     case 'offer-stop': return `אפשר לנסות לעצור ב-${g(c.to)} גרם במקום ${g(c.from)}, רק בפולים האלה. ההחלטה שלך.`;
-    case 'go-back': return `חזור להגדרות של השוט הקודם: טחינה ${g(d.next.grind)}, טמפרטורה ${TEMP[d.next.temp]}.`;
+    case 'go-back': return `חזור להגדרות של השוט הקודם: טחינה ${dial(d.next.grind)}, טמפרטורה ${TEMP[d.next.temp]}.`;
   }
 }
 
@@ -44,7 +66,7 @@ function changeLabel(c: Change): string {
   switch (c.kind) {
     case 'keep': return 'שמור על המתכון';
     case 'repeat': return 'חזור על אותן הגדרות';
-    case 'grind': return `טחינה ${g(c.to)}`;
+    case 'grind': return `טחינה ${dial(c.to)}`;
     case 'temp': return `טמפרטורה ${TEMP[c.to]}`;
     case 'offer-stop': return `הצעה: עצירה ב-${g(c.to)} גרם`;
     case 'go-back': return 'חזרה להגדרות הקודמות';
@@ -57,7 +79,7 @@ type Texts = Record<Reason, (shot: Shot, d: Decision) => { why: string; extra?: 
 
 const REASONS: Texts = {
   excluded: () => ({ why: 'השוט סומן כלא מייצג, ולכן לא מסיקים ממנו דבר.' }),
-  choked: (s) => ({ why: `המכונה נחנקה בטחינה ${g(s.grindSetting)}. זה הקצה הדק של הפולים האלה.` }),
+  choked: (s) => ({ why: `המכונה נחנקה בטחינה ${dial(s.grindSetting)}. זה הקצה הדק של הפולים האלה.` }),
   'uneven-flow': () => ({
     why: 'הזרימה התיזה או נטתה לצד אחד, ולכן הזמן והטעם לא מעידים על הטחינה.', extra: PREP,
   }),
@@ -72,8 +94,8 @@ const REASONS: Texts = {
   'stop-far-off': (s, d) => ({
     why: `השוט נעצר ב-${g(s.yieldStopGrams ?? 0)} גרם, רחוק מדי מ-${g(d.basis.target.refStop)} כדי להשוות את הזמן.`,
   }),
-  'too-fast': (_s, d) => ({ why: `מהיר מדי: הטווח שלך הוא ${rangeText(d.basis.target)} שניות.` }),
-  'too-slow': (_s, d) => ({ why: `איטי מדי: הטווח שלך הוא ${rangeText(d.basis.target)} שניות.` }),
+  'too-fast': (s, d) => ({ why: `מהיר מדי: הטווח שלך הוא ${rangeText(d.basis.target)} שניות עד ${g(d.basis.target.stop)} גרם${sameAt(s, d)}.` }),
+  'too-slow': (s, d) => ({ why: `איטי מדי: הטווח שלך הוא ${rangeText(d.basis.target)} שניות עד ${g(d.basis.target.stop)} גרם${sameAt(s, d)}.` }),
   'grind-limit': (_s, d) => {
     const c = d.basis.comparable;
     const fast = 'sec' in c && c.sec < d.basis.target.minSec;
@@ -84,16 +106,25 @@ const REASONS: Texts = {
       extra: PREP,
     };
   },
-  'worse-than-previous': () => ({ why: 'סימנת שהשוט יצא פחות טוב מהקודם, אחרי שהגדרה אחת השתנתה.' }),
-  'taste-missing': () => ({ why: 'הזמן בסדר, אבל לא נרשם טעם, ולכן אין לפי מה לכוון.', extra: 'סמן את הטעם בשוט הבא.' }),
+  'worse-than-previous': () => ({ why: 'סימנת שהשוט יצא פחות טוב מהקודם.' }),
+  'taste-missing': (s, d) => ({
+    why: timeAtStop(d, s) === null
+      ? 'לא נרשם אם הטעם חמוץ, מאוזן או מר, ולכן אין לפי מה לכוון.'
+      : 'הזמן בסדר, אבל לא נרשם אם הטעם חמוץ, מאוזן או מר, ולכן אין לפי מה לכוון.',
+    extra: 'סמן את הטעם בשוט הבא.',
+  }),
   'sour-and-bitter': () => ({ why: 'חמוץ ומר יחד הם בדרך כלל סימן למים שעברו לא אחיד דרך הקפה.', extra: PREP }),
   'sour-and-bitter-twice': () => ({ why: 'חמוץ ומר יחד פעם שנייה ברצף, למרות ההקפדה על ההכנה.', extra: PREP }),
-  'not-sweet': () => ({ why: 'הטעם חסר מתיקות, בלי תלונה אחרת. זה סימן חלש, ולכן גם ההמלצה זהירה.' }),
+  'not-sweet': () => ({ why: 'הטעם חסר מתיקות. זה סימן חלש, ולכן גם ההמלצה זהירה.' }),
   sour: () => ({ why: 'חמוץ: הקפה לא מוצה מספיק.' }),
   bitter: () => ({ why: 'מר או יבש: הקפה מוצה יותר מדי.' }),
   thin: () => ({ why: 'הטעם מאוזן אבל דליל. פחות נוזל בכוס יחזק אותו בלי לגעת בטעם.' }),
   strong: () => ({ why: 'הטעם מאוזן אבל חזק מדי. מעט יותר נוזל בכוס ירכך אותו בלי לגעת בטעם.' }),
-  balanced: () => ({ why: 'הזמן בטווח והטעם מאוזן. אין סיבה לשנות.' }),
+  balanced: (s, d) => ({
+    why: timeAtStop(d, s) === null
+      ? 'הטעם מאוזן. אין סיבה לשנות.'
+      : 'הזמן בטווח והטעם מאוזן. אין סיבה לשנות.',
+  }),
   'measure-stop-first': (s) => ({
     why: `הטעם: ${complaint(s)}. כדי להמשיך צריך לדעת איפה השוט נעצר.`, extra: 'רשום את המשקל ברגע העצירה.',
   }),
@@ -102,27 +133,31 @@ const REASONS: Texts = {
   }),
   'stop-declined': (s) => ({ why: `הטעם: ${complaint(s)}. בחרת להשאיר את העצירה בשקית הזו כמו שהיא.` }),
   'nothing-left': (s) => ({
-    why: `הטעם: ${complaint(s)}. טחינה, טמפרטורה ועצירה כבר נוסו מההגדרות האלה, או שאין להן לאן לזוז.`,
+    why: readTaste(s).flavour === 'balanced'
+      ? `הטעם: ${complaint(s)}. אין עצירה אחרת להציע בפולים האלה.`
+      : `הטעם: ${complaint(s)}. טחינה, טמפרטורה ועצירה כבר נוסו מההגדרות האלה, או שאין להן לאן לזוז.`,
     extra: 'ייתכן שזה האופי של הפולים.',
   }),
 };
 
 // הזמן הצפוי על הטיימר אחרי מהלך טחינה, רק כשתגובת המטחנה נלמדה
-function expected(d: Decision, grinder: Grinder): string {
-  const { comparable, target, grinder: learned } = d.basis;
+function expected(d: Decision, grinder: Grinder, shot: Shot): string {
+  const { target, grinder: learned } = d.basis;
   const cup = `בכוס בערך ${g(d.next.expectedFinal)} גרם${d.next.finalEstimated ? ' (הערכה)' : ''}`;
-  if (d.change.kind === 'grind' && learned && comparable.status === 'ok') {
+  const t = timeAtStop(d, shot);
+  if (d.change.kind === 'grind' && learned && t !== null && d.reason !== 'uneven-flow-twice') {
     const steps = (d.change.from - d.change.to) / (grinder.scaleStep || 1);
-    const at28 = comparable.sec + steps * learned.secPerStep;
-    const timer = FIRST_DROPS_SEC + (at28 - FIRST_DROPS_SEC) * (target.stop / target.refStop);
+    const timer = t + steps * learned.secPerStep * (target.stop / target.refStop);
     return `צפוי: בערך ${sec(timer)} שניות, ${cup}.`;
   }
+  if (isPressurized(shot.basketType)) return `המטרה: עצירה ב-${g(target.stop)} גרם, ${cup}.`;
   return `המטרה: ${rangeText(target)} שניות עד ${g(target.stop)} גרם, ${cup}.`;
 }
 
-export function basisLines(d: Decision): string[] {
+export function basisLines(d: Decision, shot: Shot): string[] {
   const m = d.basis.metrics;
-  const { comparable, target } = d.basis;
+  const { target } = d.basis;
+  if (shot.choked) return [`${g(m.dose)} גרם נכנס · המכונה נחנקה`];
   const lines = [
     [`${g(m.dose)} גרם נכנס`, m.stop === null ? 'העצירה לא נמדדה' : `עצירה ב-${g(m.stop)}`,
       `${g(m.final)} בכוס`, `${sec(m.time)} שניות`].join(' · '),
@@ -130,8 +165,9 @@ export function basisLines(d: Decision): string[] {
       m.drip === null ? '' : `טפטוף ${g(m.drip)} גרם`,
       m.flow === null ? '' : `זרימה ${m.flow.toFixed(2)} גרם לשנייה`].filter(Boolean).join(' · '),
   ];
-  if (comparable.status === 'ok' && Math.abs(comparable.sec - m.time) >= 0.5) {
-    lines.push(`שווה ערך ל-${sec(comparable.sec)} שניות עד ${g(target.refStop)} גרם`);
+  const t = timeAtStop(d, shot);
+  if (t !== null && sec(t) !== sec(m.time)) {
+    lines.push(`שווה ערך ל-${sec(t)} שניות עד ${g(target.stop)} גרם`);
   }
   return lines.filter(Boolean);
 }
@@ -146,6 +182,7 @@ function confidenceText(d: Decision, shot: Shot): string {
     case 'pressurized-basket': return 'בסלסלה מלחיצה הזמן לא מעיד על הטחינה.';
     case 'not-comparable': return 'העצירה רחוקה מדי מהרגיל כדי להשוות את הזמן.';
     case 'missing-measurement':
+      if (shot.choked) return 'המכונה נחנקה, ולכן אין זמן ומשקל להשוות.';
       return measuredStop(shot) === null && !isPressurized(shot.basketType)
         ? 'משקל העצירה לא נמדד.' : 'חסרה מדידה.';
     case 'unclear-taste': return 'הטעם לא מצביע על כיוון ברור.';
@@ -163,7 +200,7 @@ export function explain(p: {
   const { decision: d, shot, grinder, dialIn } = p;
   const { why, extra } = REASONS[d.reason](shot, d);
   const c = d.change;
-  const basis = basisLines(d);
+  const basis = basisLines(d, shot);
   return {
     engineVersion: d.engineVersion,
     tone: c.kind === 'keep' ? 'good' : c.kind === 'repeat' || c.kind === 'offer-stop' ? 'info' : 'warn',
@@ -171,7 +208,7 @@ export function explain(p: {
     diagnosis: why,
     changeKind: KIND[c.kind],
     changeLabel: changeLabel(c),
-    instruction: [changeText(c, d), extra].filter(Boolean).join(' '),
+    instruction: [changeText(c, d, shot), extra].filter(Boolean).join(' '),
     targets: {
       doseGrams: d.next.dose,
       yieldGrams: d.next.expectedFinal,
@@ -179,7 +216,7 @@ export function explain(p: {
       grindSetting: d.next.grind,
       machineTemp: d.next.temp,
     },
-    expectedResult: expected(d, grinder),
+    expectedResult: expected(d, grinder, shot),
     confidenceLevel: d.confidence.level,
     confidenceReasons: [confidenceText(d, shot)],
     basis,

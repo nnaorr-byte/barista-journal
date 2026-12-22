@@ -883,6 +883,16 @@ describe('grinder with 0.5 steps used in 0.1 moves', () => {
     expect(go(24, ok, known).change).toMatchObject({ to: 7.1, steps: 1.4 });
     expect(go(10, ok, known).change).toMatchObject({ to: 6.3, steps: 3 });
   });
+  it('does not size a move from a weak relationship', () => {
+    // שנייה לצעד עם מתאם של כ-0.56-: חלוקה בה הייתה מזיזה 3 צעדים
+    const weak = known.map((s, i) => ({
+      ...s, brewTimeSec: 29 - (s.grindSetting - 8) * 2 + (i < 3 ? 1.2 : -1.2),
+    }));
+    const d = go(35, ok, weak);
+    expect(d.basis.grinder).toBeNull();
+    expect(d.change).toMatchObject({ to: 8.3, steps: 1 });
+    expect(d.confidence.reason).not.toBe('grinder-learned');
+  });
   it('moves 1 or 2 full steps when not learned', () => {
     expect(go(21, ok).change).toMatchObject({ to: 7.3, steps: 1 });
     expect(go(14, ok).change).toMatchObject({ to: 6.8, steps: 2 });

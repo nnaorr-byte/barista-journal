@@ -377,7 +377,8 @@ describe('a dial reset in the report', () => {
     expect(j.grinders.map((g) => g.dialResetAt)).toEqual([reset, reset]);
     expect(lines(j)).toContain(`- Dial reset: ${reset}, applied to 2 grinders`);
     expect(lines(withDialReset(journal([shot(1)]), reset))).toContain(`- Dial reset: ${reset}, applied to 1 grinders`);
-    expect(replayReport(journal([shot(1)]))).not.toContain('Dial reset');
+    expect(replayReport(j)).toContain('old engine ignores the dial reset');
+    expect(replayReport(journal([shot(1)]))).not.toMatch(/dial reset/i);
   });
   it('rejects a date it cannot read, and changes nothing without one', () => {
     expect(() => withDialReset(journal([shot(1)]), 'july')).toThrow('REPLAY_DIAL_RESET');

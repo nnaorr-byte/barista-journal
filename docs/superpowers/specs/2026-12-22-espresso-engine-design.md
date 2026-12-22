@@ -175,10 +175,14 @@ the full step.
 | Taste | 0.6 of a step, rounded to the increment (0.3 for Naor). A full step without increments |
 | After choking, or uneven flow or mixed taste twice | 1 step coarser |
 
-- On Naor's shots since the dial change, moves of 0.25–0.45 changed the time by about
-  3 s on average, which is why 0.3 is the taste move.
+- On Naor's shots since the dial change, moves of 0.1–0.4 changed the time by about 2 s
+  (20 moves, give or take 0.6 s), after allowing for the way an unusually fast or slow
+  shot tends to be followed by a normal one. That is why 0.3 is the taste move. Larger
+  moves showed no clear effect in the same data (19 moves).
 - Seconds per step is learned per grinder, by comparing `Tc` between shots of the same
-  bag and dose. It needs 6 shots, 2 grind settings and a clear relationship.
+  bag and dose. It needs 6 shots, 2 grind settings, at least 0.5 s per step and
+  a correlation of 0.7 or stronger. A weaker relationship must not set the size: the move
+  is divided by the seconds per step, so a blurred, small value gives oversized moves.
 - Never finer than one increment above the choke wall, and never outside the grinder's scale.
 
 **When the dial numbering changes.** A grinder can hold the moment its numbering changed.

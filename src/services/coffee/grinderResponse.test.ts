@@ -77,12 +77,12 @@ describe('learnGrinderResponse, edge cases', () => {
     }));
     expect(learn([...learned4, ...solo])).toMatchObject({ shots: 6 });
   });
-  it('accepts a correlation of exactly -0.5, and rejects one just weaker', () => {
+  it('accepts a correlation of exactly -0.7, and rejects one just weaker', () => {
     const data = (grinds: number[], times: number[]) => grinds.map((grindSetting, i) =>
       shot(i, { id: `c${i}`, bagId: 'old', grindSetting, brewTimeSec: times[i] }));
     const grinds = [14, 14, 15, 15, 16, 16];
-    expect(learn(data(grinds, [29, 33, 31, 29, 28, 30]))).toMatchObject({ shots: 6 });
-    expect(learn(data(grinds, [29, 33, 31, 29, 28, 30.1]))).toBeNull();
+    expect(learn(data(grinds, [34.25, 29.25, 30.25, 29.75, 28.5, 28]))).toMatchObject({ shots: 6 });
+    expect(learn(data(grinds, [34.35, 29.25, 30.25, 29.75, 28.5, 28]))).toBeNull();
   });
   it('accepts exactly 0.5 s per step, and rejects less', () => {
     expect(learn(learned4, { ...grinder, scaleStep: 0.125 })?.secPerStep).toBeCloseTo(0.5);

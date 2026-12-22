@@ -4,7 +4,8 @@ import { ageAdjust } from './consistency';
 import { comparableTime, isPressurized, median } from './measurements';
 
 const MIN_SHOTS = 6;
-const MIN_CORRELATION = 0.5;
+// קשר חלש מזה לא מספיק: גודל המהלך מחולק בשיפוע, ושיפוע מטושטש מגדיל אותו
+const MIN_CORRELATION = 0.7;
 const MIN_SEC_PER_STEP = 0.5;
 const DOSE_TOLERANCE = 0.3;
 const FINE_INCREMENT = 0.1;

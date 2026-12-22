@@ -194,6 +194,7 @@ export function replayReport(j: Journal): string {
     `- Prep spread: ${spreads.length ? `${round1(Math.min(...spreads))}–${round1(Math.max(...spreads))} s SD` : 'no group of 6'}`,
     `- Different direction: ${rows.filter(differs).length} of ${rows.length - errors}`,
     `- Old engine errors: ${errors}`,
+    ...(resets.length ? ['- The old engine ignores the dial reset and still compares grind numbers across it'] : []),
     '',
     '## Possible quick-repeat copies',
     '',

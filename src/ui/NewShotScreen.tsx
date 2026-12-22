@@ -5,7 +5,7 @@ import { bagRepo, dialInRepo, shotRepo } from '../db/repositories';
 import { confidenceLabel } from '../services/recommendation';
 import { nextShotRecommendation, repeatShot } from '../services/nextShot';
 import { checkShot, parseNumber } from '../services/shotForm';
-import { shotMetrics } from '../services/coffee/measurements';
+import { isPressurized, shotMetrics } from '../services/coffee/measurements';
 import { sessionRecipe, shotToKeep } from '../services/coffee/dialIn';
 import { startRecipe } from '../services/coffee/start';
 import { beanStop, DEFAULT_STOP_GRAMS } from '../services/coffee/target';
@@ -170,6 +170,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   const [dialInClosed, setDialInClosed] = useState<'done' | 'stopped' | null>(null);
   // מונע לחיצה כפולה על סיום או עצירה של הכיול
   const [closing, setClosing] = useState(false);
+  const [closeFailed, setCloseFailed] = useState(false);
   // שוטי הסשן מהישן לחדש — מזינים את מסלול הכיול בכרטיס ההמלצה
   const [dialInShots, setDialInShots] = useState<Shot[]>([]);
   // רגעי delight ב-Coach: הבזק "חשיבה", חגיגת שוט מושלם, שיא אישי לפולים
@@ -482,6 +483,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   async function confirmDialIn() {
     if (!dialInSession || !user || !selectedBean) return;
     setClosing(true);
+    setCloseFailed(false);
     try {
       const sessionShots = await shotRepo.forSession(dialInSession.id);
       const last = sessionShots[sessionShots.length - 1];
@@ -498,6 +500,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
       await dialInRepo.complete(dialInSession, chosen.id);
       setDialInClosed('done');
       setMarkedFavorite(true);
+    } catch {
+      setCloseFailed(true);
     } finally {
       setClosing(false);
     }
@@ -506,9 +510,12 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   async function stopDialIn() {
     if (!dialInSession) return;
     setClosing(true);
+    setCloseFailed(false);
     try {
       await dialInRepo.abandon(dialInSession);
       setDialInClosed('stopped');
+    } catch {
+      setCloseFailed(true);
     } finally {
       setClosing(false);
     }
@@ -1042,7 +1049,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
                 const again = nextShotRecommendation({
                   user, bean, bag, bags: allBags, shots: known, grinders, sessions, grinderId: currentGrinderId,
                 }).advice;
-                if (again) setAdvice(again);
+                // כיול שכבר נסגר נשאר על הכרטיס
+                if (again) setAdvice(dialInClosed && advice.dialIn ? { ...again, dialIn: advice.dialIn } : again);
               }}
             />
           )}
@@ -1069,13 +1077,18 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
                       ? 'שני שוטים טובים באותן הגדרות. אישור ישמור אותן כמתכון של הפולים האלה ויסגור את הכיול.'
                       : `אפשר לסגור בכל רגע. עדיין אין מתכון מאושר: צריך שני שוטים באותן הגדרות, בדירוג 8 ומעלה ובלי תלונה, שנעצרו ליד ${
                         user && selectedBean ? beanStop(user, selectedBean) : DEFAULT_STOP_GRAMS
-                      } גרם. אם תסיים עכשיו, יישמר השוט בדירוג הגבוה ביותר.`}
+                      } גרם. אם תסיים עכשיו, יישמר השוט בדירוג הגבוה ביותר.${
+                        savedShot && isPressurized(savedShot.basketType) ? ' בסלסלה מלחיצה אין מתכון מאושר.' : ''
+                      }`}
                   </p>
                 </>
               )}
               <button className="btn secondary block" style={{ marginTop: 8 }} disabled={closing} onClick={stopDialIn}>
                 עצור את הכיול בלי לשמור מתכון
               </button>
+              {closeFailed && (
+                <p className="small" role="alert" style={{ color: 'var(--bad)' }}>הכיול לא נסגר. נסה שוב.</p>
+              )}
             </div>
           )}
           {dialInClosed && (
@@ -1117,7 +1130,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
                 clearResults(); setQuick(false);
                 setAdvice(null); setMultiVarWarning(null); setSavedShot(null); setMarkedFavorite(false);
                 setBeanRecord(null); setThinking(false); setCelebrate(false);
-                setDialInSession(null); setDialInClosed(null);
+                setDialInSession(null); setDialInClosed(null); setCloseFailed(false);
                 computeRecommendation();
               }}
             >

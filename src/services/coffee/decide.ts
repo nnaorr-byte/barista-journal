@@ -268,6 +268,11 @@ export function decide(input: DecideInput): Decision {
     const missed = stop !== null && Math.abs(stop - target.stop) > STOP_TOLERANCE + EPS;
     // העצירה של הפולים זזה אחרי השוט הזה, או שהיא הוחמצה: קודם בודקים אותה
     if (missed && !bag.stopOfferDeclined) return finish({ kind: 'repeat' }, 'stop-missed');
+    // נעצר בדיוק גרם מהעצירה שאושרה: היא עוד לא נוסתה
+    if (stop !== null && (to - target.stop) * delta < EPS
+      && Math.abs(stop - target.stop) >= STOP_TOLERANCE - EPS) {
+      return finish({ kind: 'repeat' }, 'stop-missed');
+    }
     // אין עצירה שזזה בכיוון המבוקש
     if ((to - target.stop) * delta < EPS) return finish({ kind: 'repeat' }, 'nothing-left');
     const near = (s: Shot, grams: number) => {

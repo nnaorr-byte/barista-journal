@@ -25,12 +25,15 @@ export function StopOffer({ offer, bean, bag, fixedStop, onAnswer }: {
   fixedStop: number; // העצירה הקבועה מההגדרות
   onAnswer?: (bean: Bean, bag: Bag) => void; // אחרי הכתיבה, עם הרשומות המעודכנות
 }) {
-  const [busy, setBusy] = useState(false);
+  // הנעילה שייכת להצעה שנענתה: הצעה אחרת שמגיעה אחריה פתוחה
+  const [sent, setSent] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const key = `${offer.from}-${offer.to}`;
+  const busy = sent === key;
 
-  // אחרי הצלחה הכפתורים נשארים נעולים: ההמלצה המעודכנת כבר בלי ההצעה
+  // אחרי הצלחה הכפתורים של ההצעה הזו נשארים נעולים
   async function answer(accept: boolean) {
-    setBusy(true);
+    setSent(key);
     setFailed(false);
     // חזרה לעצירה הקבועה נשמרת כ"אין עצירה מיוחדת", כדי שתעקוב אחרי ההגדרות
     const nextBean = accept
@@ -41,7 +44,7 @@ export function StopOffer({ offer, bean, bag, fixedStop, onAnswer }: {
       if (accept) await beanRepo.put(nextBean);
       else await bagRepo.put(nextBag);
     } catch {
-      setBusy(false);
+      setSent(null);
       setFailed(true);
       return;
     }

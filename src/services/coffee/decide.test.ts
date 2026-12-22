@@ -154,6 +154,21 @@ describe('order of changes', () => {
     const at30 = { ...hot, yieldStopGrams: 30, yieldGrams: 33.5, brewTimeSec: 33 };
     expect(run(at30, [], { bean: { acceptedStopGrams: 30 } }).reason).toBe('nothing-left');
   });
+  it('does not say all was tried for a stop 1 g short of the one just accepted', () => {
+    const sourAt = (yieldStopGrams: number) => run(
+      at(32, { tasteTags: ['sour'], machineTemp: 'high', yieldStopGrams, yieldGrams: yieldStopGrams + 3.5 }),
+      [], { bean: { acceptedStopGrams: 30 } },
+    );
+    const thinAt = (yieldStopGrams: number) => run(
+      at(29, { tasteTags: ['balanced'], strength: 'thin', yieldStopGrams, yieldGrams: yieldStopGrams + 3.5 }),
+      [], { bean: { acceptedStopGrams: 26 } },
+    );
+    for (const d of [sourAt(29), thinAt(27)]) {
+      expect(d).toMatchObject({ change: { kind: 'repeat' }, reason: 'stop-missed' });
+    }
+    expect(sourAt(30).reason).toBe('nothing-left');
+    expect(thinAt(26).reason).toBe('nothing-left');
+  });
   it('asks for an accurate stop before offering another', () => {
     const thin = { tasteTags: ['balanced' as const], strength: 'thin' as const };
     expect(run(at(30, { ...thin, yieldStopGrams: 30, yieldGrams: 33.5 })).reason).toBe('stop-missed');

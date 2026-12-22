@@ -134,7 +134,8 @@ The checks run in order. The first one that applies decides, and it gives one ch
 
 ### Step 2: Was the shot already good?
 
-Rating 8+ with no complaint: change nothing, even if the time is unusual. A pleasant
+Rating 8+ with no complaint: change nothing, including the dose, even if the time is
+unusual. A pleasant
 taste tag with a low rating no longer counts as success.
 
 ### Step 3: Is the flow right?
@@ -199,7 +200,8 @@ change yield earlier, especially for sour and strong shots. Here it comes last b
 the fixed stop is Naor's choice. The one exception is a balanced shot with the wrong
 strength, where the stop is the direct control and changing grind could spoil the
 flavour. An offer is 2 g, applies to that bean only, and needs a tap to accept. If
-declined, it is not repeated for that bag. An accepted stop shows its own raw time
+declined, no other stop is offered for that bag, and a sour or bitter shot is simply
+repeated. An accepted stop shows its own raw time
 range, for example 28.5–34 s at 30 g.
 
 Strength is what was tasted. The app shows the ratio beside it but does not claim to
@@ -236,7 +238,8 @@ and does not draw a grind conclusion from that shot.
 Two shots with the same settings, both rated 8+ with no complaint. Their stops must
 be within 1 g of the bean's stop. The recipe stores
 the median `D`, `S`, `Y` and `T`, plus grind and temperature. One lucky cup is
-no longer enough.
+no longer enough. Only shots on the same machine and basket count, and never the
+pressurized basket.
 
 **Dial-in** uses this same engine with three stages: flow, taste, confirm. The stop
 is 28 g for every bean, unless a different stop was accepted for it. A returning bean
@@ -262,7 +265,7 @@ The percentage is replaced by three levels, always with the reason.
 |---|---|
 | High | All four measured, and a confirmed recipe or learned grinder response supports the advice |
 | Medium | All four measured, and at least 3 comparable shots |
-| Low | A missing measurement, an unclear taste, or fewer shots than that |
+| Low | A missing measurement, a pressurized basket, a stop too far off to compare, an unclear taste, or fewer shots than that |
 
 ## 8. Showing the connection
 

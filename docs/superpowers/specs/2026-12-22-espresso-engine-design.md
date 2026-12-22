@@ -128,7 +128,7 @@ The checks run in order. The first one that applies decides, and it gives one ch
 | `S` missing | The 28 g habit is not assumed to have been met. Skip step 3 and continue on taste at low confidence. Ask for the stop weight next time |
 | Pressurized basket | Skip step 3 and continue on taste, because the basket controls the flow |
 | Spurting or uneven flow seen | Repeat the same recipe with careful puck prep |
-| Same, twice in a row | Grind one step coarser, unless the shot was already good (step 2) |
+| Same, twice in a row | Grind one step coarser. Repeat instead if the shot was already good (step 2) or its comparable time is below the range |
 
 "Flow seen" is one new optional field: even, spurting, or one-sided.
 
@@ -156,19 +156,35 @@ ones less.
 - Below the range and its tolerance: grind finer. Above: grind coarser.
 - **The shot being judged never affects its own range.** A bean gets
   its own range only after its recipe is confirmed (section 5). It is then that
-  recipe's `Tc` ± 3 s, with no extra tolerance, and the aim is that recipe's `Tc`.
+  recipe's `Tc` ± 3 s, widened to include the whole preferred range, with no extra
+  tolerance. The aim is that recipe's `Tc`. A shot inside 27–32 s is therefore never
+  called too fast or too slow.
 - The 2 s shift for beans under 5 days old is removed, because sources disagree on it.
 
 **Size of the grind move**
 
-```
-steps = (aim − Tc) / seconds per step, rounded
-```
+A *step* is the grinder's configured step (0.5 on Naor's grinder). The *increment* is the
+smallest move suggested: 0.1 once at least 3 shots were ground between steps, otherwise
+the full step.
 
+| Move | Size |
+|---|---|
+| Too fast or too slow, grinder learned | (aim − `Tc`) / seconds per step, rounded to the increment, at most 3 steps |
+| Too fast or too slow, not learned | 1 step, or 2 when the gap is 10 s or more |
+| Taste | 0.6 of a step, rounded to the increment (0.3 for Naor). A full step without increments |
+| After choking, or uneven flow or mixed taste twice | 1 step coarser |
+
+- On Naor's shots since the dial change, moves of 0.25–0.45 changed the time by about
+  3 s on average, which is why 0.3 is the taste move.
 - Seconds per step is learned per grinder, by comparing `Tc` between shots of the same
   bag and dose. It needs 6 shots, 2 grind settings and a clear relationship.
-- Learned: up to 3 steps. Not learned: 1 step, or 2 when the gap is 10 s or more.
-- Never finer than the choke wall and never outside the grinder's scale.
+- Never finer than one increment above the choke wall, and never outside the grinder's scale.
+
+**When the dial numbering changes.** A grinder can hold the moment its numbering changed.
+Grind numbers from the other side of that moment are never compared, so those shots do
+not count towards the choke wall, confirmed recipes, failed moves, going back, usual dose
+or learning the grinder. They still count towards the typical drip. Naor's changed on
+2026-07-26, from 0.4 to 8.
 
 ### Step 4: Flow is right, so what does the taste say?
 
@@ -179,14 +195,15 @@ Two quick questions replace guessing from one tag:
 
 | | Thin | Right | Too strong |
 |---|---|---|---|
-| **Sour** | Finer, 1 step | Finer, 1 step | Finer, 1 step |
+| **Sour** | Finer | Finer | Finer |
 | **Balanced** | Offer a 26 g stop | Keep | Offer a 30 g stop |
-| **Bitter or dry** | Coarser, 1 step | Coarser, 1 step | Coarser, 1 step |
+| **Bitter or dry** | Coarser | Coarser | Coarser |
 
 - **Room to move.** A taste-based grind move is made only if it should keep `Tc` inside
-  the range. With a learned grinder, that is `Tc` plus or minus its seconds per step.
+  the range. With a learned grinder, that is `Tc` plus or minus the seconds this move is expected to add.
   Otherwise, finer needs `Tc` in the lower half and coarser needs the upper half.
-- Sour and bitter together: check puck prep and repeat. Twice in a row: 1 step coarser.
+- Sour and bitter together: check puck prep and repeat. Twice in a row: 1 step coarser,
+  or repeat again if the comparable time is below the range.
 - Lacks sweetness, with no other complaint: finer if `Tc` is in the lower half of the
   range, otherwise coarser. Always shown as low confidence.
 - Nothing entered: repeat and record the taste.
@@ -283,7 +300,7 @@ counted and shown as "not included in flow".
 ## 9. Worked examples
 
 Medium roast, 16 g dose, drip 3.5 g, range 27–32 s, aim 29.5 s. "Known" means a grinder
-learned at 4 s per step.
+learned at 4 s per step, used only on full steps.
 
 | Shot | `Tc` | Result |
 |---|---|---|
@@ -316,7 +333,7 @@ New folder `src/services/coffee/`, pure functions with no database or UI access:
 - Freshness, stock, costs, backup and maintenance do not change.
 
 **Data.** Two optional shot fields are added: `strength` and `flowSeen`. Settings gain the
-preferred stop (28 g) and time range (27–32 s). A bean gains an optional accepted stop. Old tags are
+preferred stop (28 g) and time range (27–32 s). A bean gains an optional accepted stop. A grinder gains an optional dial change time. Old tags are
 mapped when read: watery or weak body becomes thin, dry becomes bitter or dry. No old
 shot is rewritten. Advice already saved stays as history and is marked with its
 engine version, so old and new results are not mixed in the reliability score.

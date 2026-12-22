@@ -10,6 +10,9 @@ export interface UserProfile {
   defaultDoseGrams: number; // ברירת מחדל 16
   doseRangeMin: number; // 15.8
   doseRangeMax: number; // 16.5
+  preferredStopGrams?: number; // נקודת העצירה הקבועה. חסר = 28
+  preferredTimeMinSec?: number; // חסר = 27
+  preferredTimeMaxSec?: number; // חסר = 32
   createdAt: string; // ISO
 }
 
@@ -62,6 +65,7 @@ export interface Bean {
   // מהפער בין הקלייה לפתיחה, בדיוק כמו שהתנהג עד היום.
   roastType?: RoastType;
   notes: string;
+  acceptedStopGrams?: number | null; // עצירה שאושרה לפולים האלה בלבד
   createdAt: string;
   archived: boolean;
 }
@@ -74,6 +78,7 @@ export interface Bag {
   price: number | null; // ₪
   weightGrams: number; // משקל השקית
   finished: boolean;
+  stopOfferDeclined?: boolean; // הצעת עצירה נדחתה — לא מציעים שוב בשקית הזו
   createdAt: string;
 }
 
@@ -92,6 +97,9 @@ export type TasteTag =
 // גלגל טעמים בהשראת SCA — שכבה נוספת מעל תגיות הטעם הבסיסיות
 
 export type QualityLevel = 'poor' | 'ok' | 'good' | 'excellent';
+
+export type Strength = 'thin' | 'right' | 'strong';
+export type FlowSeen = 'even' | 'spurting' | 'one-sided';
 
 export interface Shot {
   id: ID;
@@ -116,6 +124,8 @@ export interface Shot {
   tasteOther: string;
   body: QualityLevel | null;
   crema: QualityLevel | null;
+  strength?: Strength | null; // עוצמה שנטעמה, לא נמדדה
+  flowSeen?: FlowSeen | null; // איך נראתה הזרימה
   aftertaste: QualityLevel | null;
   notes: string;
   rating: number; // 1-10

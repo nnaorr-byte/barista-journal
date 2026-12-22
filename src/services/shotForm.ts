@@ -1,3 +1,5 @@
+import type { Bag, Bean, Grinder, Shot } from '../domain/types';
+import { sameNumbering } from './coffee/grinderResponse';
 import { validateMeasurements, type InputError, type InputWarning } from './coffee/measurements';
 
 // בדיקת הטופס לפני שמירה — אותה בדיקה בשוט חדש ובעריכה.
@@ -72,4 +74,36 @@ export function checkShot(
   if (noGrind) missing.push('דרגת טחינה');
   if (p.rating === 0 && !p.excluded) missing.push('דירוג אישי');
   return { missing, errors, warnings: result.warnings.map((w) => WARNING[w]) };
+}
+
+// ---- מה שהטופס של שוט חדש מתחיל ממנו ----
+
+// typed: מנה שהוקלדה או הועתקה, והיא נשארת. null = המנה באה מההמלצה, ולפניה מברירת המחדל
+export function formDose(
+  typed: string | null, recommended: number | undefined, defaultDose: number | undefined,
+): string {
+  return typed ?? String(recommended ?? defaultDose ?? 16);
+}
+
+// המטחנה שנבחרה, ובלעדיה זו של השוט האחרון, כמו במסך הבית. מטחנה שנמחקה לא נחשבת.
+// shots: מהחדש לישן
+export function formGrinder(chosenId: string, shots: Shot[], grinders: Grinder[]): Grinder | undefined {
+  return grinders.find((g) => g.id === chosenId)
+    ?? grinders.find((g) => g.id === shots[0]?.grinderId)
+    ?? grinders.find((g) => g.isDefault) ?? grinders[0];
+}
+
+// המתכון השמור של הפולים. דרגה ממספור קודם או ממטחנה שנמחקה כבר לא אומרת כלום על החוגה.
+// shots: מהחדש לישן
+export function savedRecipe(shots: Shot[], beanId: string, grinders: Grinder[]): Shot | null {
+  return shots.find((s) => {
+    const grinder = grinders.find((g) => g.id === s.grinderId);
+    return s.favorite && s.beanId === beanId && !!grinder && sameNumbering(grinder, s.createdAt);
+  }) ?? null;
+}
+
+// מה מהבחירה של הטיוטה כבר לא זמין. beans ו-bags: אלה שאפשר לבחור עכשיו
+export function draftProblem(beanId: string, bagId: string, beans: Bean[], bags: Bag[]): 'bean' | 'bag' | null {
+  if (beanId && !beans.some((b) => b.id === beanId)) return 'bean';
+  return bagId && !bags.some((b) => b.id === bagId) ? 'bag' : null;
 }

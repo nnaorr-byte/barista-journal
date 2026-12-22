@@ -49,6 +49,23 @@ describe('nextShotRecommendation', () => {
     expect(next(shots, { sessions: [{ ...session, status: 'dialed-in' }] }).advice?.dialIn).toBeNull();
     expect(next(shots, { sessions: [{ ...session, bagId: 'other' }] }).advice?.dialIn).toBeNull();
   });
+  it('widens the time range to a good shot outside it, like the card says', () => {
+    const good = (over: Partial<Shot>) => next([shot(1, { rating: 9, tasteTags: ['balanced'], ...over })]);
+    const fast = good({ brewTimeSec: 21 });
+    expect(fast.recommendation).toMatchObject({ brewTimeSecMin: 21, brewTimeSecMax: 32 });
+    expect(fast.advice?.expectedResult).toContain('בערך 21 שניות');
+    expect(good({ brewTimeSec: 40 }).recommendation).toMatchObject({ brewTimeSecMin: 27, brewTimeSecMax: 40 });
+    for (const over of [{ brewTimeSec: 29 }, { brewTimeSec: 26, rating: 6 }, { brewTimeSec: 21, yieldStopGrams: null }]) {
+      expect(good(over).recommendation).toMatchObject({ brewTimeSecMin: 27, brewTimeSecMax: 32 });
+    }
+  });
+  it('keeps recommending the dose of the good shot after it', () => {
+    const good = shot(1, { rating: 9, tasteTags: ['balanced'], doseGrams: 17 });
+    expect(next([good]).recommendation.doseGrams).toBe(17);
+    const after = next([good, shot(2, { tasteTags: ['sour'], doseGrams: 17 })]);
+    expect(after.recommendation.doseGrams).toBe(17);
+    expect(after.advice?.instruction).not.toContain('שקול');
+  });
   it('puts the lead reason first', () => {
     expect(next([shot(1)], { leadReason: 'שקית חדשה' }).recommendation.reasons[0]).toBe('שקית חדשה');
   });

@@ -76,6 +76,7 @@ export interface WinningTime {
   decisive: boolean;
   delta: number;
   se: number;
+  needed: number; // הפער שצריך כדי להכריז. לא מעוגל, כמו ב-GrindVerdict
 }
 
 /** האזור שבו נחתו השוטים הטובים — טווח טחינה וטווח זמן, לא נקודה אחת */
@@ -293,6 +294,7 @@ function findWinningTime(timed: TimedShot[]): WinningTime | null {
     decisive: !!runnerUp && delta >= MIN_RATING_GAP && delta > SE_MULTIPLIER * se,
     delta: round1(delta),
     se: round1(se),
+    needed: Math.max(MIN_RATING_GAP, SE_MULTIPLIER * se),
   };
 }
 
@@ -312,7 +314,8 @@ function findSweetSpot(timed: TimedShot[]): SweetSpot | null {
     const tighter = sorted.filter((p) => p.shot.rating >= top);
     if (tighter.length >= 2) picked = tighter;
   }
-  if (picked.length < 3) picked = sorted.slice(0, 3);
+  // כולל כל מי שדורג כמו השלישי: הכרטיס אומר "שוטים 7+", ולכן אף אחד מהם לא נשמט
+  if (picked.length < 3) picked = sorted.filter((p) => p.shot.rating >= sorted[2].shot.rating);
   if (picked.length < 2) return null;
 
   const grinds = picked.map((p) => p.shot.grindSetting);
@@ -395,6 +398,7 @@ function buildConclusions({
 }): string[] {
   const out: string[] = [];
   const at = `(זמן מתוקן ל-${refStop} גרם)`;
+  const needed = winningTime && `כדי להכריז צריך פער של ${winningTime.needed.toFixed(2)} לפחות.`;
 
   if (winningTime) {
     const w = winningTime.best;
@@ -406,14 +410,14 @@ function buildConclusions({
         `זמן החילוץ המנצח שלך: ${w.from}–${w.to} שניות ${at}, דירוג ממוצע ${w.avgRating.toFixed(1)} `
         + `(${w.shots} שוטים, ${grindPart}). הרצועה הבאה אחריה, ${winningTime.runnerUp.from}–`
         + `${winningTime.runnerUp.to} שניות, מקבלת ${winningTime.runnerUp.avgRating.toFixed(1)} — `
-        + `פער של ${winningTime.delta.toFixed(1)} נקודות, גדול משגיאת המדידה.`,
+        + `פער של ${winningTime.delta.toFixed(1)} נקודות. ${needed}`,
       );
     } else if (winningTime.runnerUp) {
       out.push(
         `הרצועה הטובה ביותר בזמן החילוץ היא ${w.from}–${w.to} שניות ${at}, בדירוג ${w.avgRating.toFixed(1)} `
         + `(${w.shots} שוטים, ${grindPart}), אבל היא לא נפרדת מ-${winningTime.runnerUp.from}–`
-        + `${winningTime.runnerUp.to} שניות: הפער ${winningTime.delta.toFixed(1)} קטן מדי מול שגיאת `
-        + `המדידה (${winningTime.se.toFixed(1)}). הזמן לבדו עדיין לא מסביר את הדירוג אצלך.`,
+        + `${winningTime.runnerUp.to} שניות: הפער ${winningTime.delta.toFixed(1)}. ${needed} `
+        + `הזמן לבדו עדיין לא מסביר את הדירוג אצלך.`,
       );
     } else {
       out.push(

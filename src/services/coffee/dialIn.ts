@@ -21,7 +21,9 @@ const STAGE: Record<Exclude<DialInPhase, 'sweet-spot'>, { step: 1 | 2 | 3; label
 // התווית לא מבטיחה מה שלא נמדד: בלי זמן להשוות אין "בטווח", ובלי משקל עצירה אין מתכון
 function stageLabel(phase: Exclude<DialInPhase, 'sweet-spot'>, decision: Decision, ready: boolean): string {
   const { comparable, metrics } = decision.basis;
-  if (phase === 'taste' && comparable.status !== 'ok') return 'שלב 2 מתוך 3 — טעם: מכוונים לפי הטעם';
+  // בסלסלה מלחיצה הזמן נמדד, אבל לא מעיד על הזרימה
+  const pressurized = decision.confidence.reason === 'pressurized-basket';
+  if (phase === 'taste' && (pressurized || comparable.status !== 'ok')) return 'שלב 2 מתוך 3 — טעם: מכוונים לפי הטעם';
   if (phase === 'confirm' && !ready && metrics.stop === null) {
     return 'שלב 3 מתוך 3 — אישור: שני שוטים טובים באותן הגדרות, עם משקל עצירה';
   }

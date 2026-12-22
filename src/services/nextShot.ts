@@ -5,7 +5,7 @@ import { beanNotes } from './beanNotes';
 import { newestFirst } from './coffee/consistency';
 import { decide, type DecideInput } from './coffee/decide';
 import { dialInState, sessionRecipe } from './coffee/dialIn';
-import { explain, rangeText, TEMP } from './coffee/explain';
+import { explain, goodTimeOutside, rangeText, TEMP } from './coffee/explain';
 import { sameNumbering } from './coffee/grinderResponse';
 import { round1, round2 } from './coffee/measurements';
 import { startRecipe, type StartRecipe, type StartSource } from './coffee/start';
@@ -52,9 +52,13 @@ function startText(start: StartRecipe, beanSeen: boolean): string {
   return 'אין על המטחנה הזו שוט שאפשר להתחיל ממנו. התחל מאמצע הסקאלה, והזמן של השוט הראשון יכוון.';
 }
 
-function range(t: Target): Pick<ShotRecommendation, 'brewTimeSecMin' | 'brewTimeSecMax'> {
+// odd: זמן של שוט טוב מחוץ לטווח. הטווח נמתח אליו, כדי שהטיימר לא יסתור את "אל תשנה דבר"
+function range(t: Target, odd: number | null = null): Pick<ShotRecommendation, 'brewTimeSecMin' | 'brewTimeSecMax'> {
   const r = timerRange(t);
-  return { brewTimeSecMin: Math.round(r.min), brewTimeSecMax: Math.round(r.max) };
+  return {
+    brewTimeSecMin: Math.round(Math.min(r.min, odd ?? r.min)),
+    brewTimeSecMax: Math.round(Math.max(r.max, odd ?? r.max)),
+  };
 }
 
 export function nextShotRecommendation(p: {
@@ -138,7 +142,7 @@ export function nextShotRecommendation(p: {
       doseGrams: next.dose,
       yieldGrams: next.expectedFinal,
       stopAtGrams: next.stop,
-      ...range(decision.basis.target),
+      ...range(decision.basis.target, goodTimeOutside(decision, judged)),
       ratio: next.dose > 0 ? round1(next.expectedFinal / next.dose) : 0,
       grindSetting: next.grind,
       machineTemp: next.temp,

@@ -41,6 +41,11 @@ describe('dialInState', () => {
       phase: 'taste', phaseLabel: 'שלב 2 מתוך 3 — טעם: מכוונים לפי הטעם',
     });
   });
+  it('a pressurized basket is never told that the time is in range', () => {
+    expect(state([shot(1, { tasteTags: ['sour'], basketType: 'Pressurized (מקורית)' })])).toMatchObject({
+      phase: 'taste', phaseLabel: 'שלב 2 מתוך 3 — טעם: מכוונים לפי הטעם',
+    });
+  });
   it('the confirm stage asks for a stop weight only while it is missing and needed', () => {
     const normal = 'שלב 3 מתוך 3 — אישור: שני שוטים טובים באותן הגדרות';
     expect(state([good(1)]).phaseLabel).toBe(normal);

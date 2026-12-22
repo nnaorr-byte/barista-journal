@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Shot } from '../domain/types';
 import { shot } from './coffee/testData';
-import { weeklySummary } from './stats';
+import { monthlyBreakdown, weeklySummary } from './stats';
 
 describe('weeklySummary', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(2026, 5, 10, 12)); });
@@ -18,5 +18,20 @@ describe('weeklySummary', () => {
   });
   it('has no percentage when nothing can be judged', () => {
     expect(weeklySummary([today(0)])).toMatchObject({ count: 1, measurable: 0, inTargetPct: null });
+  });
+});
+
+describe('monthlyBreakdown', () => {
+  const inMonth = (month: string, over: Partial<Shot> = {}) =>
+    shot(1, { createdAt: `${month}-10T08:00:00.000Z`, rating: 8, ...over });
+
+  it('counts every shot, and rates only those that can be analyzed', () => {
+    expect(monthlyBreakdown([
+      inMonth('2026-05'), inMonth('2026-05', { choked: true, rating: 0 }), inMonth('2026-05', { excluded: true, rating: 2 }),
+      inMonth('2026-06', { choked: true, rating: 0 }),
+    ])).toEqual([
+      { month: '2026-05', shots: 3, avgRating: 8 },
+      { month: '2026-06', shots: 1, avgRating: null },
+    ]);
   });
 });

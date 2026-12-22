@@ -235,6 +235,10 @@ describe('which shots are read', () => {
       expect(run(fast, hist({ ...choke, ...other })).change).toMatchObject({ to: 13 });
     }
   });
+  it('does not take the choke wall from an excluded shot', () => {
+    const fast = at(14, { grindSetting: 15 });
+    expect(run(fast, hist({ choked: true, excluded: true, grindSetting: 15 })).change).toMatchObject({ to: 13 });
+  });
   it('reads a recipe from other bags of the bean, not from other beans or grinders', () => {
     const recipe = (over: Partial<Shot>) => [10, 11].map((n) => shot(n, { ...good, brewTimeSec: 24, ...over }));
     expect(run(at(24, ok), recipe({ bagId: 'x' })).basis.recipe).not.toBeNull();
@@ -268,6 +272,23 @@ describe('dose', () => {
   it('tolerates exactly 0.3 g on both sides', () => {
     for (const doseGrams of [15.7, 16.3]) expect(run(at(29, { ...ok, doseGrams })).reason).toBe('balanced');
     for (const doseGrams of [15.69, 16.31]) expect(run(at(29, { ...ok, doseGrams })).reason).toBe('dose-off');
+  });
+  it('keeps the dose of the newest good shot in the bag when it is not the usual one', () => {
+    const good17 = { ...good, ...heavy };
+    const after = run(at(29, { ...sour, ...heavy }), hist(good17));
+    expect(after.reason).toBe('sour');
+    expect(after.next.dose).toBe(17);
+    expect(run(at(29, ok), hist(good17))).toMatchObject({ reason: 'dose-off', next: { dose: 17 } });
+    // דירוג גבוה עם תלונה, שוט פסול ושקית אחרת לא קובעים מנה
+    for (const other of [sour, { excluded: true }, { bagId: 'x' }]) {
+      expect(run(at(29, ok), hist({ ...good17, ...other })).next.dose).toBe(16);
+    }
+    expect(run(at(29, ok), hist(good, good17)).next.dose).toBe(16);
+    expect(run(at(29, ok), hist(good17, good, good)).next.dose).toBe(17);
+  });
+  it('a good shot within 0.3 g does not move the usual dose', () => {
+    expect(run(at(29, ok), hist({ ...good, doseGrams: 16.3 })).next.dose).toBe(16);
+    expect(run(at(29, ok), hist({ ...good, doseGrams: 16.4 })).next.dose).toBe(16.4);
   });
   it('does not call a shot without a dose measured', () => {
     expect(run(at(29, { doseGrams: 0 })).confidence.reason).toBe('missing-measurement');
@@ -421,7 +442,21 @@ describe('offers', () => {
     expect(stop(29)).toBe('thin');
     expect(stop(27)).toBe('thin');
     expect(stop(29.1)).toBe('stop-missed');
-    expect(stop(26.9)).toBe('stop-missed');
+    expect(stop(26.9)).toBe('thin');
+  });
+  it('calls a stop missed only when it fell short of the wanted direction', () => {
+    const reach = (yieldStopGrams: number, over: Partial<Shot>, o = {}) =>
+      run(at(29, { ...over, yieldStopGrams, yieldGrams: yieldStopGrams + 3.5 }), [], o);
+    for (const grams of [30, 31]) {
+      expect(reach(grams, strong)).toMatchObject({ change: { kind: 'offer-stop', from: 28, to: 30 }, reason: 'strong' });
+    }
+    expect(reach(25, thin)).toMatchObject({ change: { kind: 'offer-stop', from: 28, to: 26 }, reason: 'thin' });
+    expect(reach(26.9, strong).reason).toBe('stop-missed');
+    expect(reach(27, strong).reason).toBe('strong');
+    // העצירה שאושרה בקצה: מי שעבר אותה בגרם כבר ניסה אותה
+    const at30 = { bean: { acceptedStopGrams: 30 } };
+    expect(reach(29, strong, at30).reason).toBe('stop-missed');
+    expect(reach(31, strong, at30).reason).toBe('nothing-left');
   });
   it('keeps after a declined offer, and says nothing is left first', () => {
     const declined = { bag: { stopOfferDeclined: true } };

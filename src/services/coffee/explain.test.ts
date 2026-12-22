@@ -198,3 +198,59 @@ describe('explain: only what the engine checked', () => {
     expect(advice.instruction).toContain('ייתכן שזה האופי של הפולים.');
   });
 });
+
+describe('explain: a good shot and its own time and stop', () => {
+  const good = { rating: 9, ...balanced };
+  const plain = 'דירוג 9 בלי תלונה על הטעם. הכוס קובעת.';
+  const odd = 'דירוג 9 בלי תלונה על הטעם. הכוס קובעת, גם אם הזמן חריג.';
+
+  it('mentions an unusual time only when the time is known and outside the range', () => {
+    expect(run({ ...good, brewTimeSec: 21 }).advice.diagnosis).toBe(odd);
+    expect(run({ ...good, brewTimeSec: 40 }).advice.diagnosis).toBe(odd);
+    expect(run({ ...good, brewTimeSec: 5 }).advice.diagnosis).toBe(odd);
+    for (const over of [
+      { brewTimeSec: 27 }, { brewTimeSec: 32 }, { brewTimeSec: 21, yieldStopGrams: null },
+      { brewTimeSec: 21, basketType: 'Pressurized' }, { brewTimeSec: 5, basketType: 'Pressurized' },
+      { brewTimeSec: 21, yieldStopGrams: 45, yieldGrams: 48 },
+    ]) {
+      expect(run({ ...good, ...over }).advice.diagnosis).toBe(plain);
+    }
+  });
+  it('expects the time of the shot itself when that time is outside the range', () => {
+    const cup = 'בכוס בערך 31.5 גרם (הערכה).';
+    expect(run({ ...good, brewTimeSec: 21 }).advice.expectedResult).toBe(`צפוי: בערך 21 שניות, כמו בשוט הזה, ${cup}`);
+    expect(run({ ...good, brewTimeSec: 29 }).advice.expectedResult).toBe(`המטרה: 27–32 שניות עד 28 גרם, ${cup}`);
+    // רק שוט טוב מתיר זמן חריג
+    expect(run({ ...balanced, brewTimeSec: 26 }).advice.expectedResult).toContain('27–32');
+  });
+  it('gives the expected time at the stop of the beans, not of the shot', () => {
+    expect(run({ ...good, brewTimeSec: 21 }, [], { acceptedStopGrams: 26 }).advice.expectedResult)
+      .toMatch(/^צפוי: בערך 20 שניות, כמו בשוט הזה, /);
+  });
+  it('compares the time as it is shown, so the text never contradicts the range', () => {
+    // 28 שניות ל-29.5 גרם הן 26.9 ל-28 גרם, ומוצגות כ-27
+    const { advice } = run({ ...good, brewTimeSec: 28, yieldStopGrams: 29.5, yieldGrams: 33 });
+    expect(advice.diagnosis).toBe(plain);
+    expect(advice.expectedResult).toContain('27–32');
+  });
+  it('the label keeps the whole recipe only when the stop stays too', () => {
+    const label = (over: Partial<Shot>, b: Partial<Bean> = {}) => run({ ...good, ...over }, [], b).advice.changeLabel;
+    expect(label({})).toBe('שמור על המתכון');
+    expect(label({ yieldStopGrams: 29 })).toBe('שמור על המתכון');
+    expect(label({}, { acceptedStopGrams: 26 })).toBe('שמור על ההגדרות');
+    expect(label({ yieldStopGrams: null })).toBe('שמור על ההגדרות');
+  });
+});
+
+describe('explain: offering the fixed stop back', () => {
+  it('speaks of the fixed stop, not of these beans only', () => {
+    const strong = { ...balanced, strength: 'strong' as const, yieldStopGrams: 26, yieldGrams: 29.5 };
+    const { decision, advice } = run(strong, [], { acceptedStopGrams: 26 });
+    expect(decision.change).toEqual({ kind: 'offer-stop', from: 26, to: 28 });
+    expect(advice.instruction).toBe('אפשר לחזור לעצירה הקבועה שלך, 28 גרם, במקום 26. ההחלטה שלך.');
+  });
+  it('any other stop is for these beans only', () => {
+    expect(run({ ...balanced, strength: 'thin' }).advice.instruction)
+      .toBe('אפשר לנסות לעצור ב-26 גרם במקום 28, רק בפולים האלה. ההחלטה שלך.');
+  });
+});

@@ -137,7 +137,7 @@ export function DashboardScreen({ beanId = '' }: { beanId?: string }) {
           <h2><CalendarIcon size={20} /> פילוח חודשי (שוטים)</h2>
           <BarChart
             points={monthly.slice(-12).map((m) => ({
-              label: `${m.month} (ממוצע ${m.avgRating.toFixed(1)})`,
+              label: m.avgRating === null ? m.month : `${m.month} (ממוצע ${m.avgRating.toFixed(1)})`,
               value: m.shots,
             }))}
           />

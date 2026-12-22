@@ -23,8 +23,9 @@ export function analyzable<T extends Shot>(shots: T[]): T[] {
 // דרגת הטחינה הגסה ביותר שבה המכונה נחנקה בפולים האלה. מתחתיה (וכולל
 // אותה) אין טעם לשלוח — זה לא כיול, זו חניקה נוספת. מחושב מהרשימה הגולמית
 // דווקא: שוט חנוק אינו מדיד לזמן, אבל דרגת הטחינה שלו היא המידע עצמו.
+// שוט שסומן כלא מייצג לא קובע גם את הקיר.
 export function chokeFloor(rawShots: Shot[]): number | null {
-  const choked = rawShots.filter((s) => s.choked && s.grindSetting > 0);
+  const choked = rawShots.filter((s) => s.choked && !s.excluded && s.grindSetting > 0);
   if (choked.length === 0) return null;
   return Math.max(...choked.map((s) => s.grindSetting));
 }

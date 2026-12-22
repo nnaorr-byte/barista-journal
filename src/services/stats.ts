@@ -30,7 +30,7 @@ export function computeBagUsage(bag: Bag, shots: Shot[]): BagUsage {
 export interface MonthlyStats {
   month: string; // "2026-07"
   shots: number;
-  avgRating: number;
+  avgRating: number | null; // null = אין בחודש שוט שנכנס לחישוב
 }
 
 export function monthlyBreakdown(shots: Shot[]): MonthlyStats[] {
@@ -42,11 +42,14 @@ export function monthlyBreakdown(shots: Shot[]): MonthlyStats[] {
     byMonth.set(month, arr);
   }
   return [...byMonth.entries()]
-    .map(([month, arr]) => ({
-      month,
-      shots: arr.length,
-      avgRating: arr.reduce((a, s) => a + s.rating, 0) / arr.length,
-    }))
+    .map(([month, arr]) => {
+      const rated = analyzable(arr);
+      return {
+        month,
+        shots: arr.length,
+        avgRating: rated.length ? rated.reduce((a, s) => a + s.rating, 0) / rated.length : null,
+      };
+    })
     .sort((a, b) => a.month.localeCompare(b.month));
 }
 

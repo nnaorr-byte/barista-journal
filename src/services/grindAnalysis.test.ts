@@ -84,6 +84,33 @@ describe('analyzeGrind', () => {
     expect(pair(8).conclusions.join('\n')).toContain('קטן מדי מול פי שניים משגיאת המדידה (1.14).');
     expect(pair(7).conclusions.join('\n')).toContain('(פי שניים משגיאת המדידה: 1.14).');
   });
+  it('says which gap the time bands need, the same one that decides', () => {
+    const pair = (other: number, count = 3) => analyze([
+      ...same(1, count, { grindSetting: 15, brewTimeSec: 29, rating: 9 }),
+      ...same(1 + count, count, { grindSetting: 14, brewTimeSec: 36, rating: other }),
+    ])!;
+    const needed = 'כדי להכריז צריך פער של 1.14 לפחות.';
+    expect(pair(8).winningTime?.needed).toBeCloseTo(1.1431, 4);
+    const [open, decided] = [pair(8).conclusions[0], pair(7).conclusions[0]];
+    expect(open).toContain(`הפער 1.0. ${needed}`);
+    expect(decided).toContain(`פער של 2.0 נקודות. ${needed}`);
+    for (const line of [open, decided]) expect(line).not.toContain('שגיאת');
+    // גם במדגם גדול הפער חייב להיות מורגש
+    expect(pair(8.7, 30).winningTime).toMatchObject({ needed: 0.4, decisive: false });
+  });
+  it('counts every shot rated like the third best among the good ones', () => {
+    const rated = (ratings: number[]) => analyze(ratings.map((rating, i) =>
+      shot(i + 1, { grindSetting: 14 + (i % 2), brewTimeSec: 28 + i, rating })))?.sweetSpot;
+    expect(rated([9, 9, 7, 7, 5])).toMatchObject({ shots: 4, minRating: 7, timeMin: 28, timeMax: 31 });
+    expect(rated([9, 9, 7, 6, 5])).toMatchObject({ shots: 3, minRating: 7 });
+  });
+  it('does not take the fine wall from an excluded choke', () => {
+    const shots = (excluded?: boolean) => [
+      shot(1, { grindSetting: 14 }), shot(2, { grindSetting: 15 }), shot(3, { grindSetting: 13, choked: true, rating: 0, excluded }),
+    ];
+    expect(analyze(shots())?.floor).toBe(13);
+    expect(analyze(shots(true))?.floor).toBeNull();
+  });
   it('takes the grinder of the newest shot, not the most used one', () => {
     const newer: Grinder = { ...grinder, id: 'n', name: 'Newer' };
     const result = analyzeOn([

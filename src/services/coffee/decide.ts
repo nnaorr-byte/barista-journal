@@ -92,8 +92,11 @@ export function decide(input: DecideInput): Decision {
   const refStop = target.refStop;
   const response = learnGrinderResponse([...comparableDial, shot], grinder, bags, refStop);
   const drip = typicalDrip([...prior, shot], shot.machineId, shot.basketType);
-  const usualDose = recipe?.dose
+  const baseDose = recipe?.dose
     ?? (inBag.length >= 3 ? median(inBag.slice(0, 5).map((s) => s.doseGrams)) : user.defaultDoseGrams);
+  // על שוט טוב נאמר "להשאיר", ולכן המנה שלו היא הרגילה גם בשוט שאחריו
+  const kept = inBag.find(isGoodShot)?.doseGrams ?? baseDose;
+  const usualDose = Math.abs(kept - baseDose) > DOSE_TOLERANCE + EPS ? kept : baseDose;
 
   const dial = grindDial(grinder, [...comparableDial, shot], [...onSetup, shot]);
 
@@ -265,12 +268,13 @@ export function decide(input: DecideInput): Decision {
       ? Math.min(limit, target.stop + STOP_MOVE)
       : Math.max(limit, target.stop - STOP_MOVE);
     const stop = measuredStop(shot);
-    const missed = stop !== null && Math.abs(stop - target.stop) > STOP_TOLERANCE + EPS;
+    // כמה חסר לשוט עד העצירה, בכיוון המבוקש. מי שעבר אותה כבר הראה שצריך עוד
+    const short = stop === null ? 0 : (target.stop - stop) * Math.sign(delta);
+    const missed = short > STOP_TOLERANCE + EPS;
     // העצירה של הפולים זזה אחרי השוט הזה, או שהיא הוחמצה: קודם בודקים אותה
     if (missed && !bag.stopOfferDeclined) return finish({ kind: 'repeat' }, 'stop-missed');
     // נעצר בדיוק גרם מהעצירה שאושרה: היא עוד לא נוסתה
-    if (stop !== null && (to - target.stop) * delta < EPS
-      && Math.abs(stop - target.stop) >= STOP_TOLERANCE - EPS) {
+    if ((to - target.stop) * delta < EPS && short >= STOP_TOLERANCE - EPS) {
       return finish({ kind: 'repeat' }, 'stop-missed');
     }
     // אין עצירה שזזה בכיוון המבוקש

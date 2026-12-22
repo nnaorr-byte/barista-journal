@@ -20,6 +20,18 @@ function timeAtStop(d: Decision, shot: Shot): number | null {
   return FIRST_DROPS_SEC + (comparable.sec - FIRST_DROPS_SEC) * (target.stop / target.refStop);
 }
 
+// הזמן של שוט טוב שיצא מחוץ לטווח שמוצג, או null. "להשאיר" אומר לצפות לאותו זמן.
+// משווים מספרים מעוגלים, כמו שהם נראים, כדי שהטקסט לא יסתור את הטווח
+export function goodTimeOutside(d: Decision, shot: Shot): number | null {
+  if (d.reason !== 'good') return null;
+  const { comparable, target } = d.basis;
+  const t = comparable.status === 'too-fast' && !isPressurized(shot.basketType)
+    ? comparable.sec : timeAtStop(d, shot);
+  if (t === null) return null;
+  const r = timerRange(target);
+  return Math.round(t) < Math.round(r.min) || Math.round(t) > Math.round(r.max) ? t : null;
+}
+
 // ", והשוט הזה שווה ל-22 שניות", רק כשהזמן באמת שונה מהזמן שנמדד
 function sameAt(s: Shot, d: Decision): string {
   const t = timeAtStop(d, s);
@@ -44,27 +56,34 @@ function complaint(shot: Shot): string {
   return words.join(', ');
 }
 
+// האם השוט נעצר במקום שבו צריך לעצור גם בשוט הבא
+function sameStop(shot: Shot, d: Decision): boolean {
+  const m = measuredStop(shot);
+  return m !== null && Math.abs(m - d.next.stop) <= STOP_TOLERANCE + 1e-6;
+}
+
 // "טחן דק יותר: מ-9.5 ל-9.2"
 function changeText(c: Change, d: Decision, shot: Shot): string {
   switch (c.kind) {
-    case 'keep': {
-      const m = measuredStop(shot);
-      const same = m !== null && Math.abs(m - d.next.stop) <= STOP_TOLERANCE + 1e-6;
-      return same
-        ? `אל תשנה דבר. עצור שוב ב-${g(d.next.stop)} גרם.`
-        : `אל תשנה את ההגדרות. עצור ב-${g(d.next.stop)} גרם.`;
-    }
+    case 'keep': return sameStop(shot, d)
+      ? `אל תשנה דבר. עצור שוב ב-${g(d.next.stop)} גרם.`
+      : `אל תשנה את ההגדרות. עצור ב-${g(d.next.stop)} גרם.`;
     case 'repeat': return `חזור על אותן הגדרות ועצור ב-${g(d.next.stop)} גרם.`;
     case 'grind': return `טחן ${c.direction === 'finer' ? 'דק' : 'גס'} יותר: מ-${dial(c.from)} ל-${dial(c.to)}. כל השאר נשאר.`;
     case 'temp': return `שנה את הטמפרטורה מ${TEMP[c.from]} ל${TEMP[c.to]}. כל השאר נשאר.`;
-    case 'offer-stop': return `אפשר לנסות לעצור ב-${g(c.to)} גרם במקום ${g(c.from)}, רק בפולים האלה. ההחלטה שלך.`;
+    case 'offer-stop': return c.to === d.basis.target.refStop
+      ? `אפשר לחזור לעצירה הקבועה שלך, ${g(c.to)} גרם, במקום ${g(c.from)}. ההחלטה שלך.`
+      : `אפשר לנסות לעצור ב-${g(c.to)} גרם במקום ${g(c.from)}, רק בפולים האלה. ההחלטה שלך.`;
     case 'go-back': return `חזור להגדרות של השוט הקודם: טחינה ${dial(d.next.grind)}, טמפרטורה ${TEMP[d.next.temp]}.`;
   }
 }
 
-function changeLabel(c: Change): string {
+export const KEEP_RECIPE = 'שמור על המתכון';
+
+function changeLabel(c: Change, d: Decision, shot: Shot): string {
   switch (c.kind) {
-    case 'keep': return 'שמור על המתכון';
+    // כשההוראה מבקשת עצירה אחרת, המתכון לא נשאר כולו
+    case 'keep': return sameStop(shot, d) ? KEEP_RECIPE : 'שמור על ההגדרות';
     case 'repeat': return 'חזור על אותן הגדרות';
     case 'grind': return `טחינה ${dial(c.to)}`;
     case 'temp': return `טמפרטורה ${TEMP[c.to]}`;
@@ -91,7 +110,9 @@ const REASONS: Texts = {
   'uneven-flow-twice': () => ({
     why: 'זו הפעם השנייה ברצף שהזרימה לא אחידה, למרות ההקפדה על ההכנה.', extra: PREP,
   }),
-  good: (s) => ({ why: `דירוג ${s.rating} בלי תלונה על הטעם. הכוס קובעת, גם אם הזמן חריג.` }),
+  good: (s, d) => ({
+    why: `דירוג ${s.rating} בלי תלונה על הטעם. הכוס קובעת${goodTimeOutside(d, s) === null ? '' : ', גם אם הזמן חריג'}.`,
+  }),
   'dose-off': (s, d) => ({
     why: `המנה הייתה ${g(s.doseGrams)} גרם במקום ${g(d.next.dose)}, ולכן אי אפשר ללמוד מהשוט על הטחינה.`,
     extra: `שקול ${g(d.next.dose)} גרם.`,
@@ -145,10 +166,12 @@ const REASONS: Texts = {
   }),
 };
 
-// הזמן הצפוי על הטיימר אחרי מהלך טחינה, רק כשתגובת המטחנה נלמדה
+// הזמן הצפוי על הטיימר: אחרי מהלך טחינה כשתגובת המטחנה נלמדה, או כמו בשוט טוב חריג
 function expected(d: Decision, grinder: Grinder, shot: Shot): string {
   const { target, grinder: learned } = d.basis;
   const cup = `בכוס בערך ${g(d.next.expectedFinal)} גרם${d.next.finalEstimated ? ' (הערכה)' : ''}`;
+  const odd = goodTimeOutside(d, shot);
+  if (odd !== null) return `צפוי: בערך ${sec(odd)} שניות, כמו בשוט הזה, ${cup}.`;
   const t = timeAtStop(d, shot);
   if (d.change.kind === 'grind' && learned && t !== null && d.reason !== 'uneven-flow-twice') {
     const steps = (d.change.from - d.change.to) / (grinder.scaleStep || 1);
@@ -212,7 +235,7 @@ export function explain(p: {
     lastShotSummary: basis[0],
     diagnosis: why,
     changeKind: KIND[c.kind],
-    changeLabel: changeLabel(c),
+    changeLabel: changeLabel(c, d, shot),
     instruction: [changeText(c, d, shot), extra].filter(Boolean).join(' '),
     targets: {
       doseGrams: d.next.dose,

@@ -286,15 +286,17 @@ function findWinningTime(timed: TimedShot[]): WinningTime | null {
   if (bands.length === 0) return null;
   const [bestBand, runnerUp = null] = bands;
   const se = runnerUp ? gapError(bestBand, runnerUp) : 0;
-  const delta = runnerUp ? bestBand.avgRating - runnerUp.avgRating : 0;
+  // מעוגל, כי 9.0-8.6 ו-8.1-7.7 לא יוצאים אותו מספר במחשב
+  const delta = runnerUp ? round1(bestBand.avgRating - runnerUp.avgRating) : 0;
+  const needed = Math.max(MIN_RATING_GAP, SE_MULTIPLIER * se);
   return {
     bands,
     best: bestBand,
     runnerUp,
-    decisive: !!runnerUp && delta >= MIN_RATING_GAP && delta > SE_MULTIPLIER * se,
-    delta: round1(delta),
+    decisive: !!runnerUp && delta > needed,
+    delta,
     se: round1(se),
-    needed: Math.max(MIN_RATING_GAP, SE_MULTIPLIER * se),
+    needed,
   };
 }
 
@@ -355,12 +357,12 @@ function compareTopTwo(rows: GrindRow[]): GrindVerdict | null {
   if (eligible.length < 2) return null;
   const [a, b] = [...eligible].sort((x, y) => y.avgRating - x.avgRating);
   const se = gapError(a, b);
-  const delta = a.avgRating - b.avgRating;
+  const delta = round1(a.avgRating - b.avgRating);
   return {
     decisive: delta >= MIN_RATING_GAP && delta > SE_MULTIPLIER * se,
     best: a.grindSetting,
     other: b.grindSetting,
-    deltaRating: round1(delta),
+    deltaRating: delta,
     se: round1(se),
     needed: SE_MULTIPLIER * se,
     bestInTargetPct: a.inTargetPct,

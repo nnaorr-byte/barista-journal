@@ -94,9 +94,14 @@ export function decide(input: DecideInput): Decision {
   const drip = typicalDrip([...prior, shot], shot.machineId, shot.basketType);
   const baseDose = recipe?.dose
     ?? (inBag.length >= 3 ? median(inBag.slice(0, 5).map((s) => s.doseGrams)) : user.defaultDoseGrams);
+  const uneven = (s: Shot | null) => s?.flowSeen === 'spurting' || s?.flowSeen === 'one-sided';
   // על שוט טוב נאמר "להשאיר", ולכן המנה שלו היא הרגילה גם בשוט שאחריו.
-  // אחרי שלושה שוטים בלי שוט טוב היא כבר לא קובעת: ברור שחזרו למנה אחרת
-  const kept = inBag.slice(0, 3).find(isGoodShot)?.doseGrams ?? baseDose;
+  // על שוט טוב שהשפריץ או זרם לצד לא נאמר "להשאיר", ולכן הוא לא קובע מנה
+  const goodAt = inBag.findIndex((s) => isGoodShot(s) && !uneven(s));
+  // אחרי שלושה שוטים היא קובעת רק אם ממשיכים איתה, אחרת ברור שחזרו למנה אחרת
+  const holds = goodAt >= 0 && (goodAt < 3 || inBag.slice(0, 3)
+    .every((s) => Math.abs(s.doseGrams - inBag[goodAt].doseGrams) <= DOSE_TOLERANCE + EPS));
+  const kept = holds ? inBag[goodAt].doseGrams : baseDose;
   const usualDose = Math.abs(kept - baseDose) > DOSE_TOLERANCE + EPS ? kept : baseDose;
 
   const dial = grindDial(grinder, [...comparableDial, shot], [...onSetup, shot]);
@@ -160,7 +165,6 @@ export function decide(input: DecideInput): Decision {
   if (shot.choked) return coarserOrRepeat('choked');
 
   const good = isGoodShot(shot);
-  const uneven = (s: Shot | null) => s?.flowSeen === 'spurting' || s?.flowSeen === 'one-sided';
   if (uneven(shot)) {
     return !good && uneven(previous)
       ? twice('uneven-flow-twice')
@@ -207,12 +211,23 @@ export function decide(input: DecideInput): Decision {
     }
   }
 
-  // עצירה שאושרה לפולים ויצאה פחות טוב: מציעים לחזור לעצירה הקבועה
+  // לאן השוט מבקש להזיז את העצירה: 1 ארוך יותר, ‎-1 קצר יותר, 0 לשום כיוון
+  const stopWish = (s: Shot) => {
+    const { flavour, strength } = readTaste(s);
+    if (flavour === 'sour') return 1;
+    if (flavour === 'bitter') return -1;
+    if (flavour === 'balanced' && strength === 'strong') return 1;
+    if (flavour === 'balanced' && strength === 'thin') return -1;
+    return 0;
+  };
+  // עצירה שאושרה לפולים ויצאה פחות טוב: מציעים לחזור לעצירה הקבועה,
+  // אבל לא כשהטעם מבקש להתרחק ממנה עוד
   const stopNow = measuredStop(shot);
   const stopBefore = previous && measuredStop(previous);
   if (shot.vsPrevious === 'worse' && !bag.stopOfferDeclined
     && stopNow !== null && stopBefore != null
     && Math.abs(target.stop - target.refStop) > EPS
+    && stopWish(shot) !== Math.sign(target.stop - target.refStop)
     && Math.abs(stopNow - target.stop) <= STOP_TOLERANCE + EPS
     && Math.abs(stopBefore - target.refStop) < Math.abs(stopBefore - target.stop)) {
     return finish({ kind: 'offer-stop', from: target.stop, to: target.refStop }, 'worse-than-previous');
@@ -289,15 +304,6 @@ export function decide(input: DecideInput): Decision {
       const x = readTaste(a).strength;
       const y = readTaste(b).strength;
       return (x === 'thin' && y === 'strong') || (x === 'strong' && y === 'thin');
-    };
-    // לאן השוט מבקש להזיז את העצירה: 1 ארוך יותר, ‎-1 קצר יותר, 0 לשום כיוון
-    const stopWish = (s: Shot) => {
-      const { flavour, strength } = readTaste(s);
-      if (flavour === 'sour') return 1;
-      if (flavour === 'bitter') return -1;
-      if (flavour === 'balanced' && strength === 'strong') return 1;
-      if (flavour === 'balanced' && strength === 'thin') return -1;
-      return 0;
     };
     // אותה עצירה כבר נוסתה מההגדרות האלה ונכשלה
     if (moved((a, b) => near(a, target.stop) && near(b, to)

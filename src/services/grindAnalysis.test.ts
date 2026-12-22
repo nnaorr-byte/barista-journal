@@ -98,6 +98,24 @@ describe('analyzeGrind', () => {
     // גם במדגם גדול הפער חייב להיות מורגש
     expect(pair(8.7, 30).winningTime).toMatchObject({ needed: 0.4, decisive: false });
   });
+  it('gives the same answer to the same gap, whatever the averages are', () => {
+    // 30 שוטים בכל צד: high מהם בדירוג top, והשאר נקודה מתחת
+    const side = (from: number, top: number, high: number, over: Partial<Shot>) =>
+      Array.from({ length: 30 }, (_, i) => shot(from + i, { ...over, rating: i < high ? top : top - 1 }));
+    const pair = (a: [number, number], b: [number, number]) => analyze([
+      ...side(1, ...a, { grindSetting: 15, brewTimeSec: 29 }),
+      ...side(31, ...b, { grindSetting: 14, brewTimeSec: 36 }),
+    ])!;
+    // 9.0 מול 8.6, ואז 8.1 מול 7.7
+    for (const result of [pair([9, 30], [9, 18]), pair([9, 3], [8, 21])]) {
+      const lines = result.conclusions.join('\n');
+      expect(result.winningTime).toMatchObject({ delta: 0.4, needed: 0.4, decisive: false });
+      expect(lines).toContain('הפער 0.4. כדי להכריז צריך פער גדול מ-0.40.');
+      // בכרטיס הדרגות כתוב "0.4 לפחות", ולכן 0.4 מספיק
+      expect(result.verdict).toMatchObject({ deltaRating: 0.4, decisive: true });
+      expect(lines).toContain('טחינה 15 עדיפה על 14 בפער של 0.4 נקודות');
+    }
+  });
   it('counts every shot rated like the third best among the good ones', () => {
     const rated = (ratings: number[]) => analyze(ratings.map((rating, i) =>
       shot(i + 1, { grindSetting: 14 + (i % 2), brewTimeSec: 28 + i, rating })))?.sweetSpot;

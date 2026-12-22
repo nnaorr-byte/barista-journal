@@ -294,6 +294,25 @@ describe('dose', () => {
     // שוט חנוק או פסול לא נספר בין השלושה
     expect(run(now, hist({}, { choked: true }, { excluded: true }, {}, good17)).reason).toBe('dose-off');
   });
+  it('keeps the dose of an older good shot while the shots after it still follow it', () => {
+    const recipe16 = { ...good, bagId: 'x' };
+    const sour17 = { ...sour, ...heavy };
+    const now = at(29, sour17);
+    const before = (...last: Partial<Shot>[]) => run(now, hist(...last, { ...good, ...heavy }, recipe16, recipe16));
+    expect(before(sour17, sour17, sour17)).toMatchObject({ reason: 'sour', next: { dose: 17 } });
+    expect(before(sour17, sour17, sour17, sour17).reason).toBe('sour');
+    // סטייה של עד 0.3 גרם היא אותה מנה, ושוט אחד במנה אחרת כבר לא
+    expect(before(sour17, { ...sour, doseGrams: 16.7 }, sour17).reason).toBe('sour');
+    expect(before(sour17, { ...sour, doseGrams: 16.6 }, sour17).reason).toBe('dose-off');
+  });
+  it('does not take the dose of a good shot that spurted or ran to one side', () => {
+    for (const flowSeen of ['spurting', 'one-sided'] as const) {
+      const spilt = { ...good, ...heavy, flowSeen };
+      expect(run(at(29, sour), hist(spilt))).toMatchObject({ reason: 'sour', next: { dose: 16 } });
+      // שוט טוב ונקי שלפניו עדיין קובע
+      expect(run(at(29, sour), hist({ ...spilt, doseGrams: 18 }, { ...good, ...heavy })).next.dose).toBe(17);
+    }
+  });
   it('a good shot within 0.3 g does not move the usual dose', () => {
     expect(run(at(29, ok), hist({ ...good, doseGrams: 16.3 })).next.dose).toBe(16);
     expect(run(at(29, ok), hist({ ...good, doseGrams: 16.4 })).next.dose).toBe(16.4);
@@ -512,6 +531,18 @@ describe('going back', () => {
     expect(reason(now(30, { vsPrevious: 'same' }))).toBe('bitter');
     expect(run(now(30), [], accepted).reason).toBe('bitter');
     expect(run(now(28), hist({}), {}).reason).toBe('bitter');
+  });
+  it('does not offer the fixed stop back when the taste asks for the other direction', () => {
+    const after = (taste: Partial<Shot>, acceptedStopGrams: number, yieldStopGrams: number) => run(
+      at(28, { ...taste, vsPrevious: 'worse', yieldStopGrams, yieldGrams: yieldStopGrams + 3.5 }),
+      hist({}), { bean: { acceptedStopGrams } },
+    );
+    expect(after(thin, 26, 25).change).not.toMatchObject({ kind: 'offer-stop', to: 28 });
+    expect(after(strong, 30, 31).change).not.toMatchObject({ kind: 'offer-stop', to: 28 });
+    // הטעם מבקש לחזור, או לא מבקש כלום
+    for (const taste of [strong, ok]) {
+      expect(after(taste, 26, 25).change).toEqual({ kind: 'offer-stop', from: 26, to: 28 });
+    }
   });
 });
 

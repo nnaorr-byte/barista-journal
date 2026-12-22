@@ -1,6 +1,7 @@
 # Espresso engine redesign
 
-Status: approved by Naor on 2026-12-22. Nothing is implemented yet.
+Status: approved by Naor on 2026-12-22. The engine and its
+replay tool are implemented (part 1). No screen uses them yet (part 2).
 Date: 2026-12-22
 
 Once approved, this document replaces `docs/Espresso_AI_Engine_Guide.md` and

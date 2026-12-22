@@ -10,6 +10,9 @@
 
 **Design:** `docs/superpowers/specs/2026-12-22-espresso-engine-design.md`
 
+> **Note:** reviews corrected several modules after this plan was written. The code in
+> `src/services/coffee/` is the truth, not the code blocks below.
+
 ## Why two parts
 
 The design requires reviewing the thresholds against real shots before the screens
@@ -1858,10 +1861,10 @@ Expected: no output, so the app does not use the new engine yet.
 - [ ] **Step 7: Replay Naor's journal**
 
 Naor exports a JSON backup from Settings and saves it outside the project, for example in
-`C:\Naor\coffee-backup\`. Then, in PowerShell:
+`C:\coffee-backup\`. Then, in PowerShell:
 
 ```powershell
-$env:REPLAY_FILE='C:\Naor\coffee-backup\backup.json'; npm test -- replay; Remove-Item Env:REPLAY_FILE
+$env:REPLAY_FILE='C:\coffee-backup\backup.json'; npm test -- replay; Remove-Item Env:REPLAY_FILE
 ```
 
 Expected: PASS, and `engine-replay.md` appears beside the backup. The old column is the

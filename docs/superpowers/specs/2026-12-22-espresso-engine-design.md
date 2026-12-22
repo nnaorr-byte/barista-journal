@@ -240,7 +240,8 @@ Shots count as the same recipe only when grind and temperature match, dose is wi
 0.2 g and stop weight is within 1 g. Today yield is ignored.
 
 The measure is the standard deviation of `T`, corrected for bean age as it is now. The
-app reports unstable prep at 3 s or more over at least 5 shots. The current method,
+app reports unstable prep at 3 s or more over at least 6 shots, because the bean-age
+correction needs 6. With fewer, normal ageing could be mistaken for poor prep. The current method,
 slowest minus fastest, grows with every extra shot and eventually flags everyone.
 
 ## 7. Confidence

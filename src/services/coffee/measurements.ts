@@ -127,7 +127,7 @@ export function validateMeasurements(
 
   if (positive(stop) && positive(final)) {
     if (stop > final) errors.push('stop-above-final');
-    else if (final - stop > 8) warnings.push('drip-high');
+    else if (round1(final - stop) > 8) warnings.push('drip-high');
   }
   if (positive(time)) {
     if (time < 8) warnings.push('time-short');
@@ -137,6 +137,6 @@ export function validateMeasurements(
     if (final / dose < 1) warnings.push('ratio-low');
     else if (final / dose > 4) warnings.push('ratio-high');
   }
-  if (positive(dose) && Math.abs(dose - usualDose) > 2) warnings.push('dose-unusual');
+  if (positive(dose) && round1(Math.abs(dose - usualDose)) > 2) warnings.push('dose-unusual');
   return { errors, warnings };
 }

@@ -313,6 +313,7 @@ function EquipmentCard({ machines, grinders, shots, userId }: {
       ))}
       {editingMachine && (
         <MachineForm
+          key={editingMachine.id}
           initial={editingMachine}
           onClose={() => setEditingMachine(null)}
           onSave={async (name, portafilters) => {
@@ -357,6 +358,7 @@ function EquipmentCard({ machines, grinders, shots, userId }: {
       ))}
       {editingGrinder && (
         <GrinderForm
+          key={editingGrinder.id}
           initial={editingGrinder}
           jumps={dialJumps(shots, editingGrinder)}
           onClose={() => setEditingGrinder(null)}

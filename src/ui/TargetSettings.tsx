@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { userRepo } from '../db/repositories';
 import type { UserProfile } from '../domain/types';
 import {
@@ -14,6 +14,12 @@ export function TargetSettings({ user }: { user: UserProfile }) {
   const [min, setMin] = useState(String(user.preferredTimeMinSec ?? DEFAULT_TIME_MIN_SEC));
   const [max, setMax] = useState(String(user.preferredTimeMaxSec ?? DEFAULT_TIME_MAX_SEC));
   const [saved, setSaved] = useState(false);
+  // שחזור גיבוי באותו מסך מחליף את ההגדרות מתחת לטופס
+  useEffect(() => {
+    setStop(String(user.preferredStopGrams ?? DEFAULT_STOP_GRAMS));
+    setMin(String(user.preferredTimeMinSec ?? DEFAULT_TIME_MIN_SEC));
+    setMax(String(user.preferredTimeMaxSec ?? DEFAULT_TIME_MAX_SEC));
+  }, [user.preferredStopGrams, user.preferredTimeMinSec, user.preferredTimeMaxSec]);
   const values = [parseNumber(stop), parseNumber(min), parseNumber(max)] as const;
   const error = targetSettingsError(...values);
   const edit = (set: (v: string) => void) => (e: { target: { value: string } }) => {

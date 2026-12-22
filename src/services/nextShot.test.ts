@@ -54,6 +54,58 @@ describe('nextShotRecommendation', () => {
   });
 });
 
+describe('starting point sentence', () => {
+  const old = (n: number, over: Partial<Shot> = {}) => shot(n, { bagId: 'old', grindSetting: 12, ...over });
+  const good = (n: number, over: Partial<Shot> = {}) => old(n, { rating: 9, tasteTags: ['balanced'], ...over });
+  const other = shot(5, { bagId: 'x', beanId: 'other' });
+  it.each<[string, Shot[], string]>([
+    ['a choke wall', [good(1), old(2, { choked: true, rating: 2 })],
+      'המכונה כבר נחנקה בפולים האלה, ולכן מתחילים מעט גס מהדרגה שנחנקה.'],
+    ['a grind outside the scale', [good(1, { grindSetting: 45 })],
+      'הדרגה מהשוטים הקודמים מחוץ לסקאלה של המטחנה, ולכן מתחילים מהקצה שלה.'],
+    ['a confirmed recipe', [good(1), good(2)],
+      'פולים מוכרים: מתחילים מהטחינה ומהטמפרטורה של המתכון המאושר שלהם.'],
+    ['a good shot', [good(1), old(2, { grindSetting: 18 })],
+      'פולים מוכרים: מתחילים מהטחינה של השוט הטוב האחרון שלהם.'],
+    ['no good shot', [old(1)],
+      'פולים מוכרים: מתחילים מהטחינה האחרונה שלהם על המטחנה הזו.'],
+    ['a new bean', [other],
+      'פולים חדשים: מתחילים מהדרגה של השוט התקין האחרון על המטחנה, והזמן של השוט הראשון יכוון.'],
+    ['a seen bean without a usable shot here', [old(1, { excluded: true }), other],
+      'אין עדיין שוט תקין של הפולים האלה על המטחנה הזו: מתחילים מהדרגה של השוט התקין האחרון עליה, והזמן של השוט הראשון יכוון.'],
+    ['nothing to start from', [],
+      'אין על המטחנה הזו שוט שאפשר להתחיל ממנו. התחל מאמצע הסקאלה, והזמן של השוט הראשון יכוון.'],
+  ])('%s', (_, shots, text) => {
+    expect(next(shots).recommendation.reasons[0]).toBe(text);
+  });
+});
+
+describe('a grinder that moved since the judged shot', () => {
+  const prefix = `ההמלצה נשענת על השוט מ-${new Date(shot(1).createdAt).toLocaleDateString('he-IL')} `
+    + 'בטחינה 15, ולא על השוט האחרון במטחנה. ';
+  const check = (later: Shot, moved: boolean) => {
+    const plain = next([shot(1)]);
+    const n = next([shot(1), later], { grinderId: 'g' });
+    const diagnosis = `${moved ? prefix : ''}${plain.advice!.diagnosis}`;
+    expect(n.judged?.id).toBe('s1');
+    expect(n.advice?.diagnosis).toBe(diagnosis);
+    expect(n.recommendation.reasons[0]).toBe(`${diagnosis} ${n.advice!.instruction}`);
+    expect(n.advice?.targets).toEqual(plain.advice?.targets);
+  };
+  it('says so after an excluded shot at another grind', () => {
+    check(shot(2, { excluded: true, grindSetting: 12 }), true);
+  });
+  it('says so after a shot of another bag, also when only the temperature differs', () => {
+    check(shot(2, { bagId: 'old', beanId: 'other', grindSetting: 12 }), true);
+    check(shot(2, { bagId: 'old', beanId: 'other', machineTemp: 'high' }), true);
+  });
+  it('says nothing when the grinder stands where the judged shot left it', () => {
+    check(shot(2, { excluded: true }), false);
+    check(shot(2, { bagId: 'old', beanId: 'other', grinderId: 'x', grindSetting: 12 }), false);
+    expect(next([shot(1)]).advice?.diagnosis).not.toContain('ההמלצה נשענת');
+  });
+});
+
 describe('repeatShot', () => {
   it('keeps the normal stop and range, not those of the repeated shot', () => {
     const base = next([shot(1)]).recommendation;

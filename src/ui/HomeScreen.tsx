@@ -105,7 +105,8 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
   // שם הפולים של השקית הפעילה — מופיע בהתראת המלאי, כדי שברור על איזו שקית מדובר
   const activeBagBean = activeBag ? beanMap.get(activeBag.beanId) : null;
   // שקית חדשה שעוד אין בה שוטים — ההמלצה כבר מתייחסת אליה
-  const switchedBag = !!activeBag && !!lastBag && activeBag.id !== lastBag.id;
+  const switchedBag = !!activeBag && !!lastBag && activeBag.id !== lastBag.id
+    && !shots.some((s) => s.bagId === activeBag.id);
 
   // המלצת השוט הבא — תמיד לשקית הפעילה, וכשיש עליה כיול פעיל גם יעדי
   // הכיול. ההרכבה חיה ב-services/nextShot.ts כדי שמסך הבית, שלב ההכנה
@@ -121,7 +122,7 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
         sessions: dialInSessions,
         grinderId: lastShot?.grinderId ?? defaultGrinder?.id,
         leadReason: switchedBag
-          ? `עברת לשקית חדשה — ${activeBagBean.name}. ההמלצה מתייחסת אליה בלבד; ההיסטוריה של הפולים הקודמים לא נכנסת לחישוב.`
+          ? `עברת לשקית חדשה — ${activeBagBean.name}.`
           : null,
       })
     : null;

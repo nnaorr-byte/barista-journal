@@ -1,6 +1,8 @@
 import type { Bag, Bean, Shot } from '../domain/types';
 import { daysSince } from './dates';
-import { AGED_DEADLINE_DAYS, AGED_OPTIMAL_DAYS, resolveRoastType } from './freshness';
+import {
+  AGED_DEADLINE_DAYS, AGED_OPTIMAL_DAYS, AGED_PURCHASE_DAYS, resolveRoastType,
+} from './freshness';
 import { analyzable } from './shotFilter';
 
 // הערות על מצב הפולים, לפי השעון שהם נמדדים בו, ומה שנכתב עליהם ביומן
@@ -20,7 +22,11 @@ export function beanNotes(bean: Bean, bag: Bag, shots: Shot[]): string[] {
       }
     }
     if (roastAge !== null) {
-      notes.push(`הקלייה בת ${roastAge} ימים, אבל הפולים סומנו כקלייה ישנה: הגזים יצאו מזמן, והזמן שנמדד הוא מהפתיחה.`);
+      const why = bean.roastType === 'aged'
+        ? 'אבל הפולים סומנו כקלייה ישנה'
+        : `והשקית נפתחה ${AGED_PURCHASE_DAYS} ימים או יותר אחריה, ולכן היא נחשבת קלייה ישנה`;
+      const clock = openAge !== null ? ', והזמן שנמדד הוא מהפתיחה.' : '.';
+      notes.push(`הקלייה בת ${roastAge} ימים, ${why}: הגזים יצאו מזמן${clock}`);
     }
   } else {
     if (roastAge !== null) {

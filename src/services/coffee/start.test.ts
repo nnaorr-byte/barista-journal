@@ -58,6 +58,25 @@ describe('startRecipe', () => {
   it('a shot recorded above the grinder scale starts at scaleMax', () => {
     expect(start([good(1, { grindSetting: 45 })])).toMatchObject({ source: 'bean', grind: 40 });
   });
+  it('says why the start grind differs from the wanted one', () => {
+    expect(start([good(1, { grindSetting: 12 })])).toMatchObject({ moved: null });
+    expect(start([good(1, { grindSetting: 12 }), shot(2, { grindSetting: 12, choked: true, rating: 2 })]))
+      .toMatchObject({ grind: 13, moved: 'choke' });
+    expect(start([good(1, { grindSetting: 45 })])).toMatchObject({ grind: 40, moved: 'scale' });
+    expect(start([good(1, { grindSetting: 3 })], { ...grinder, scaleMin: 5 }))
+      .toMatchObject({ grind: 5, moved: 'scale' });
+    // גם כשיש קיר חניקה, דרגה שנחתכה בראש הסקאלה נחתכה בגלל הסקאלה
+    expect(start([good(1, { grindSetting: 45 }), shot(2, { grindSetting: 12, choked: true, rating: 2 })]))
+      .toMatchObject({ grind: 40, moved: 'scale' });
+    expect(start([])).toMatchObject({ grind: null, moved: null });
+  });
+  it('says whether the grind comes from a good shot', () => {
+    expect(start([good(1), shot(2)])).toMatchObject({ source: 'bean', knownGood: true });
+    expect(start([good(1), good(2)])).toMatchObject({ source: 'recipe', knownGood: true });
+    expect(start([shot(1, { bagId: 'old' })])).toMatchObject({ source: 'bean', knownGood: false });
+    expect(start([shot(1, { beanId: 'other', rating: 9, tasteTags: ['balanced'] })]))
+      .toMatchObject({ source: 'grinder', knownGood: false });
+  });
   it('an excluded newest shot on another basket and drip does not change expectedFinal', () => {
     const ims = [4, 5, 6].map((n) => good(n, { grindSetting: 12, yieldGrams: 31.5 }));
     const other = [1, 2, 3].map((n) => shot(n, { grindSetting: 12, basketType: 'Other', yieldGrams: 36, rating: 6 }));

@@ -7,8 +7,8 @@ import { decide } from './coffee/decide';
 import { dialInState, sessionRecipe } from './coffee/dialIn';
 import { explain, rangeText } from './coffee/explain';
 import { sameNumbering } from './coffee/grinderResponse';
-import { round1 } from './coffee/measurements';
-import { startRecipe, type StartSource } from './coffee/start';
+import { round1, round2 } from './coffee/measurements';
+import { startRecipe, type StartRecipe, type StartSource } from './coffee/start';
 import { timerRange, type Target } from './coffee/target';
 import { analyzable } from './shotFilter';
 
@@ -28,12 +28,29 @@ export interface NextShot {
   sessionShots: Shot[]; // מהישן לחדש
 }
 
-const START_TEXT: Record<StartSource, string> = {
-  recipe: 'פולים מוכרים: מתחילים מהטחינה ומהטמפרטורה של המתכון המאושר שלהם.',
-  bean: 'פולים מוכרים בלי מתכון מאושר: מתחילים מהטחינה האחרונה שעבדה בהם.',
-  grinder: 'פולים חדשים: מתחילים מהדרגה שהמטחנה עומדת עליה, והזמן של השוט הראשון יכוון.',
-  none: 'אין עדיין שוטים על המטחנה הזו. התחל מאמצע הסקאלה, והזמן של השוט הראשון יכוון.',
-};
+// המשפט על נקודת הפתיחה. beanSeen: יש ביומן שוט כלשהו של הפולים האלה
+function startText(start: StartRecipe, beanSeen: boolean): string {
+  if (start.moved === 'choke') {
+    return 'המכונה כבר נחנקה בפולים האלה, ולכן מתחילים מעט גס מהדרגה שנחנקה.';
+  }
+  if (start.moved === 'scale') {
+    return 'הדרגה מהשוטים הקודמים מחוץ לסקאלה של המטחנה, ולכן מתחילים מהקצה שלה.';
+  }
+  if (start.source === 'recipe') {
+    return 'פולים מוכרים: מתחילים מהטחינה ומהטמפרטורה של המתכון המאושר שלהם.';
+  }
+  if (start.source === 'bean') {
+    return start.knownGood
+      ? 'פולים מוכרים: מתחילים מהטחינה של השוט הטוב האחרון שלהם.'
+      : 'פולים מוכרים: מתחילים מהטחינה האחרונה שלהם על המטחנה הזו.';
+  }
+  if (start.source === 'grinder') {
+    return beanSeen
+      ? 'אין עדיין שוט תקין של הפולים האלה על המטחנה הזו: מתחילים מהדרגה של השוט התקין האחרון עליה, והזמן של השוט הראשון יכוון.'
+      : 'פולים חדשים: מתחילים מהדרגה של השוט התקין האחרון על המטחנה, והזמן של השוט הראשון יכוון.';
+  }
+  return 'אין על המטחנה הזו שוט שאפשר להתחיל ממנו. התחל מאמצע הסקאלה, והזמן של השוט הראשון יכוון.';
+}
 
 function range(t: Target): Pick<ShotRecommendation, 'brewTimeSecMin' | 'brewTimeSecMax'> {
   const r = timerRange(t);
@@ -86,7 +103,7 @@ export function nextShotRecommendation(p: {
         confidence: start.source === 'recipe' ? 'medium' : start.source === 'bean' ? 'low' : 'rules',
         basedOnShots,
         reasons: [
-          ...lead, START_TEXT[start.source],
+          ...lead, startText(start, shots.some((s) => s.beanId === bean.id)),
           `עצור ב-${start.stop} גרם. המטרה: ${rangeText(start.target)} שניות.`,
         ],
         beanNotes: notes,
@@ -98,7 +115,18 @@ export function nextShotRecommendation(p: {
   const decision = decide({ shot: judged, shots, user, bean, bag, bags, grinder });
   const recipe = session ? sessionRecipe({ shot: judged, sessionShots, user, bean, grinder }) : null;
   const dialIn = session ? dialInState({ decision, recipe, session, sessionShots }) : null;
-  const advice = explain({ decision, shot: judged, grinder, dialIn });
+  const explained = explain({ decision, shot: judged, grinder, dialIn });
+  // כשהמטחנה כבר לא עומדת איפה שהשוט הנשפט השאיר אותה, אומרים על מה נשענים
+  const latest = shots.find((s) => s.grinderId === grinder.id && sameNumbering(grinder, s.createdAt));
+  const movedSince = !!latest
+    && (latest.grindSetting !== judged.grindSetting || latest.machineTemp !== judged.machineTemp);
+  const advice = movedSince
+    ? {
+      ...explained,
+      diagnosis: `ההמלצה נשענת על השוט מ-${new Date(judged.createdAt).toLocaleDateString('he-IL')} `
+        + `בטחינה ${round2(judged.grindSetting)}, ולא על השוט האחרון במטחנה. ${explained.diagnosis}`,
+    }
+    : explained;
   const { next } = decision;
   return {
     recommendation: {

@@ -23,6 +23,8 @@ export interface StartRecipe {
   expectedFinal: number;
   finalEstimated: boolean;
   grind: number | null;
+  moved: 'choke' | 'scale' | null; // למה דרגת הפתיחה שונה מהדרגה הרצויה
+  knownGood: boolean; // הדרגה מגיעה משוט טוב
   temp: MachineTempSetting;
   target: Target;
 }
@@ -57,13 +59,22 @@ export function startRecipe(p: {
     : { grams: DEFAULT_DRIP_GRAMS, estimated: true };
   const target = targetFor(user, bean, recipe);
   const wanted = recipe?.grind ?? known?.grindSetting ?? onDial[0]?.grindSetting ?? null;
+  const grind = grinder && wanted !== null ? withinDial(wanted, grinder, onDial, ofBeanRaw) : wanted;
+  // הדרגה הועלתה בגלל קיר החניקה, או נחתכה בקצה הסקאלה
+  let moved: StartRecipe['moved'] = null;
+  if (grinder && grind !== null && wanted !== null && grind !== round2(wanted)) {
+    const wall = grindDial(grinder, onDial, ofBeanRaw).min > grinder.scaleMin;
+    moved = grind > wanted && wall ? 'choke' : 'scale';
+  }
   return {
     source: recipe ? 'recipe' : known ? 'bean' : onDial[0] ? 'grinder' : 'none',
     dose: round1(recipe?.dose ?? user.defaultDoseGrams),
     stop: target.stop,
     expectedFinal: round1(target.stop + drip.grams),
     finalEstimated: drip.estimated,
-    grind: grinder && wanted !== null ? withinDial(wanted, grinder, onDial, ofBeanRaw) : wanted,
+    grind,
+    moved,
+    knownGood: !!known && isGoodShot(known),
     temp: recipe?.temp ?? known?.machineTemp ?? 'medium',
     target,
   };

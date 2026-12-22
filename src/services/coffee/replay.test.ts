@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, parse, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { assertOutsideRepo, possibleCopies, readBackup, replay, replayReport } from './replay';
+import { assertOutsideRepo, possibleCopies, readBackup, replay, replayReport, withDialReset } from './replay';
 import { bag, bean, grinder, learned4, shot, user } from './testData';
 import type { Shot } from '../../domain/types';
 import { aiRecommend, type AiAdvice } from '../aiEngine';
@@ -367,6 +367,35 @@ describe('the report, settings and suggestions', () => {
   });
 });
 
+describe('a dial reset in the report', () => {
+  const two = [grinder, { ...grinder, id: 'x', name: 'Other' }];
+  const reset = '2026-01-05T00:00:00.000Z';
+  const lines = (j: Journal) => replayReport(j).split('\n');
+
+  it('applies the date to every grinder and says so', () => {
+    const j = withDialReset(journal([shot(1)], { grinders: two }), reset);
+    expect(j.grinders.map((g) => g.dialResetAt)).toEqual([reset, reset]);
+    expect(lines(j)).toContain(`- Dial reset: ${reset}, applied to 2 grinders`);
+    expect(lines(withDialReset(journal([shot(1)]), reset))).toContain(`- Dial reset: ${reset}, applied to 1 grinders`);
+    expect(replayReport(journal([shot(1)]))).not.toContain('Dial reset');
+  });
+  it('rejects a date it cannot read, and changes nothing without one', () => {
+    expect(() => withDialReset(journal([shot(1)]), 'july')).toThrow('REPLAY_DIAL_RESET');
+    const j = journal([shot(1)]);
+    expect(withDialReset(j, undefined)).toBe(j);
+  });
+  it('learns the grinder line from the current numbering', () => {
+    expect(lines(withDialReset(journal(learned4), reset))).toContain('- Grinder "Test": not learned');
+    expect(lines(withDialReset(journal(learned4), '2026-01-01T00:00:00.000Z')))
+      .toContain('- Grinder "Test": 4 s per step, 6 shots');
+  });
+  it('does not group times across the change for the prep spread', () => {
+    const list = [20, 21, 22, 23, 24, 25].map((brewTimeSec, i) => shot(i + 1, { brewTimeSec }));
+    expect(lines(withDialReset(journal(list), shot(4).createdAt))).toContain('- Prep spread: no group of 6');
+    expect(lines(withDialReset(journal(list), shot(1).createdAt))).not.toContain('- Prep spread: no group of 6');
+  });
+});
+
 describe('the repository guard', () => {
   const repo = resolve('made-up', 'Repo');
   const refused = (file: string) => () => assertOutsideRepo(file, repo);
@@ -392,10 +421,13 @@ describe('the repository guard', () => {
 });
 
 // REPLAY_FILE=<נתיב לגיבוי> npm test -- replay
+// REPLAY_DIAL_RESET=<זמן ISO> מסמן מתי הוחלף המספור בחוגה, לכל המטחנות שביומן
 // הגיבוי אישי והמאגר ציבורי, ולכן קובץ בתוך המאגר נדחה.
 const file = process.env.REPLAY_FILE;
 it.skipIf(!file)('replays a real backup', () => {
   const path = resolve(file!);
   assertOutsideRepo(path, process.cwd());
-  writeFileSync(join(dirname(path), 'engine-replay.md'), replayReport(readBackup(readFileSync(path, 'utf8'))));
+  writeFileSync(join(dirname(path), 'engine-replay.md'), replayReport(
+    withDialReset(readBackup(readFileSync(path, 'utf8')), process.env.REPLAY_DIAL_RESET),
+  ));
 });

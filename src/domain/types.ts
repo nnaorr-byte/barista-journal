@@ -40,6 +40,7 @@ export interface Grinder {
   scaleMin: number;
   scaleMax: number;
   scaleStep: number;
+  dialResetAt?: string; // זמן ISO של השוט הראשון במספור החדש של החוגה
   isDefault: boolean;
 }
 

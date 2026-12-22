@@ -16,6 +16,15 @@ export interface GrinderResponse {
   shots: number;
 }
 
+// האם שני רגעים באותו צד של החלפת המספור בחוגה. בלי b: האם a במספור הנוכחי.
+// מספרי טחינה משני הצדדים לא משווים זה לזה
+export function sameNumbering(grinder: Grinder, a: string, b?: string): boolean {
+  if (!grinder.dialResetAt) return true;
+  const reset = Date.parse(grinder.dialResetAt);
+  const isNew = (at: string) => Date.parse(at) >= reset;
+  return isNew(a) === (b === undefined || isNew(b));
+}
+
 // המהלך הקטן ביותר שמציעים. מי שכבר טחן בין הצעדים מקבל עשיריות
 export function grindIncrement(grinder: Grinder, shots: Shot[]): number {
   const step = grinder.scaleStep || 1;

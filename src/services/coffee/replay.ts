@@ -6,7 +6,7 @@ import { isAnalyzable } from '../shotFilter';
 import { computeTargetWindow } from '../targetWindow';
 import { prepSpread } from './consistency';
 import { decide, type Change, type Decision } from './decide';
-import { learnGrinderResponse } from './grinderResponse';
+import { learnGrinderResponse, sameNumbering } from './grinderResponse';
 import { comparableTime, isPressurized, measuredStop, median, round1, shotMetrics } from './measurements';
 import { DEFAULT_STOP_GRAMS, DEFAULT_TIME_MAX_SEC, DEFAULT_TIME_MIN_SEC } from './target';
 import { isGoodShot } from './taste';
@@ -43,6 +43,13 @@ export function readBackup(json: string): Journal {
     grinders: (t.grinders ?? []) as Grinder[],
     shots: (t.shots as Shot[]).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
   };
+}
+
+// הגיבוי עדיין לא יודע מתי הוחלף המספור, ולכן הכלי מקבל את הזמן מבחוץ
+export function withDialReset(j: Journal, at: string | undefined): Journal {
+  if (!at) return j;
+  if (Number.isNaN(Date.parse(at))) throw new Error('REPLAY_DIAL_RESET must be an ISO time');
+  return { ...j, grinders: j.grinders.map((g) => ({ ...g, dialResetAt: at })) };
 }
 
 export type Direction = 'finer' | 'coarser' | 'more yield' | 'less yield' | 'hotter' | 'cooler' | 'no change';
@@ -159,9 +166,12 @@ export function replayReport(j: Journal): string {
     : `${xs.length} shots, median ${round1(median(xs))} s, ${xs.filter((x) => x >= lo && x <= hi).length} inside ${lo}–${hi} s`);
   const drips = measured.map((s) => shotMetrics(s).drip!);
   const spreads = usable.flatMap((s) => {
-    const p = prepSpread(s, usable, j.bags.find((b) => b.id === s.bagId));
+    const g = j.grinders.find((x) => x.id === s.grinderId);
+    const numbered = g ? usable.filter((x) => sameNumbering(g, x.createdAt, s.createdAt)) : usable;
+    const p = prepSpread(s, numbered, j.bags.find((b) => b.id === s.bagId));
     return p ? [p.sdSec] : [];
   });
+  const resets = j.grinders.flatMap((g) => g.dialResetAt ?? []);
   const errors = rows.filter((r) => r.before === 'error').length;
   const differs = (r: ReplayRow) => r.before !== 'error' && r.before !== r.after;
   const copies = possibleCopies(j.shots);
@@ -172,11 +182,13 @@ export function replayReport(j: Journal): string {
     '',
     `- Shots: ${j.shots.length}, replayed ${rows.length}, skipped ${skipped}`,
     `- Stop weight measured: ${measured.length} of ${usable.length}`,
+    ...(resets.length ? [`- Dial reset: ${[...new Set(resets)].join(', ')}, applied to ${resets.length} grinders`] : []),
     `- Typical drip: ${drips.length ? `${round1(median(drips))} g` : 'none'}`,
     `- Good shots (8+, no complaint): ${summary(good)}`,
     `- Other shots: ${summary(other)}`,
     ...j.grinders.map((g) => {
-      const r = learnGrinderResponse(j.shots, g, j.bags, refStop);
+      const current = j.shots.filter((s) => sameNumbering(g, s.createdAt));
+      const r = learnGrinderResponse(current, g, j.bags, refStop);
       return `- Grinder "${g.name}": ${r ? `${round1(r.secPerStep)} s per step, ${r.shots} shots` : 'not learned'}`;
     }),
     `- Prep spread: ${spreads.length ? `${round1(Math.min(...spreads))}–${round1(Math.max(...spreads))} s SD` : 'no group of 6'}`,

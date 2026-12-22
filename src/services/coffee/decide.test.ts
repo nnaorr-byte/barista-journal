@@ -876,3 +876,64 @@ describe('grinder with 0.5 steps used in 0.1 moves', () => {
     expect(go(28.8, bitter, known).change.kind).toBe('temp');
   });
 });
+
+describe('a dial that was renumbered', () => {
+  // shot(n) הוא ביום n: כל מה שלפני יום 15 שייך למספור הקודם
+  const renumbered = { ...grinder, dialResetAt: shot(15).createdAt };
+  const go = (s: Shot, before: Shot[], g: Grinder = renumbered) => run(s, before, { grinder: g });
+  const old = (over: Partial<Shot>, n = 14) => shot(n, over);
+
+  it('ignores a choke wall from the old numbering', () => {
+    const wall = old({ choked: true, grindSetting: 16 });
+    expect(go(at(14), [wall]).change).toMatchObject({ kind: 'grind', to: 13 });
+    expect(go(at(14), [wall], grinder).reason).toBe('grind-limit');
+    expect(go(at(14), [old({ choked: true, grindSetting: 16 }, 15)]).reason).toBe('grind-limit');
+  });
+  it('ignores a recipe from the old numbering', () => {
+    const pair = [10, 11].map((n) => old({ ...good, brewTimeSec: 24 }, n));
+    expect(go(at(29, ok), pair).basis.recipe).toBeNull();
+    expect(go(at(29, ok), pair, grinder).basis.recipe).not.toBeNull();
+  });
+  it('has no previous shot across the change', () => {
+    expect(go(at(29, uneven), [old(uneven)]).reason).toBe('uneven-flow');
+    const worse = at(28, { ...sour, vsPrevious: 'worse' });
+    expect(go(worse, [old({ grindSetting: 17 })]).change.kind).toBe('grind');
+  });
+  it('forgets failed moves and blind moves of the old numbering', () => {
+    const failedMove = [
+      old({ grindSetting: 15 }, 12), old({ grindSetting: 14, vsPrevious: 'worse' }, 13), old({ grindSetting: 20 }),
+    ];
+    expect(go(at(28, sour), failedMove).change).toMatchObject({ kind: 'grind', direction: 'finer' });
+    expect(go(at(28, sour), failedMove, grinder).change.kind).toBe('temp');
+    const blind = { ...sour, yieldStopGrams: null };
+    const chain = [old({ grindSetting: 17 }, 13), old({ grindSetting: 16 })];
+    expect(go(at(29, blind), chain).change.kind).toBe('grind');
+    expect(go(at(29, blind), chain, grinder).change.kind).toBe('temp');
+  });
+  it('takes the usual dose and the comparable count from the current numbering', () => {
+    const heavy = [12, 13, 14].map((n) => old({ doseGrams: 17 }, n));
+    const d = go(at(29, ok), heavy);
+    expect(d.next.dose).toBe(16);
+    expect(d.confidence.reason).toBe('few-shots');
+    expect(go(at(29, ok), heavy, grinder).next.dose).toBe(17);
+  });
+  it('counts between-step settings of the current numbering only', () => {
+    const half = { ...renumbered, scaleStep: 0.5 };
+    const between = [8.2, 8.3].map((grindSetting, i) =>
+      old({ beanId: 'x', bagId: 'x', grindSetting }, 10 + i));
+    expect(go(at(29, { ...sour, grindSetting: 7.8 }), between, half).change).toMatchObject({ to: 7.3 });
+  });
+  it('learns the grinder from the current numbering only', () => {
+    expect(go(at(29, ok), learned4).basis.grinder).toBeNull();
+    expect(go(at(29, ok), learned4, grinder).basis.grinder).not.toBeNull();
+  });
+  it('still counts old shots for the typical drip', () => {
+    const wet = [12, 13, 14].map((n) => old({ yieldGrams: 32 }, n));
+    expect(go(at(29, { yieldGrams: 32 }), wet).next).toMatchObject({ expectedFinal: 32, finalEstimated: false });
+  });
+  it('judges a shot from before the change only with shots before it', () => {
+    const s = shot(10, { brewTimeSec: 14 });
+    const wall = shot(9, { choked: true, grindSetting: 16 });
+    expect(go(s, [wall]).reason).toBe('grind-limit');
+  });
+});

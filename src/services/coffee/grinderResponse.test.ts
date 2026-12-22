@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { grindIncrement, learnGrinderResponse } from './grinderResponse';
+import { grindIncrement, learnGrinderResponse, sameNumbering } from './grinderResponse';
 import { bag, grinder, learned4, shot } from './testData';
 
 const learn = (shots = learned4, g = grinder) => learnGrinderResponse(shots, g, [bag], 28);
@@ -131,5 +131,30 @@ describe('grindIncrement', () => {
   });
   it('treats a scale step of 0 as 1', () => {
     expect(grindIncrement({ ...grinder, scaleStep: 0 }, [])).toBe(1);
+  });
+});
+
+describe('sameNumbering', () => {
+  const reset = { ...grinder, dialResetAt: '2026-07-26T00:00:00.000Z' };
+  const before = '2026-07-25T23:59:59.999Z';
+  const at = '2026-07-26T00:00:00.000Z';
+  const after = '2026-08-01T08:00:00.000Z';
+  it('splits at the reset moment, which belongs to the new numbering', () => {
+    expect(sameNumbering(reset, before, at)).toBe(false);
+    expect(sameNumbering(reset, at, after)).toBe(true);
+    expect(sameNumbering(reset, '2026-01-01T00:00:00.000Z', before)).toBe(true);
+  });
+  it('without a second moment, asks about the current numbering', () => {
+    expect(sameNumbering(reset, at)).toBe(true);
+    expect(sameNumbering(reset, before)).toBe(false);
+  });
+  it('reads the reset in any ISO spelling', () => {
+    const local = { ...grinder, dialResetAt: '2026-07-26T03:00:00+03:00' };
+    expect(sameNumbering(local, at)).toBe(true);
+    expect(sameNumbering(local, before)).toBe(false);
+  });
+  it('is always true for a grinder that was never renumbered', () => {
+    expect(sameNumbering(grinder, before, after)).toBe(true);
+    expect(sameNumbering(grinder, before)).toBe(true);
   });
 });

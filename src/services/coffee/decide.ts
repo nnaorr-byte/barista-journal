@@ -7,7 +7,7 @@ import { STOP_TOLERANCE, confirmedRecipe, newestFirst, type ConfirmedRecipe } fr
 import {
   flowSize, grindDial, moveGrind, tasteSize, type Direction, type GrindChange,
 } from './grindMove';
-import { learnGrinderResponse, type GrinderResponse } from './grinderResponse';
+import { learnGrinderResponse, sameNumbering, type GrinderResponse } from './grinderResponse';
 import {
   basketKey, comparableTime, isPressurized, measuredStop, median, round1, shotMetrics, typicalDrip,
   type ComparableTime, type ShotMetrics,
@@ -81,7 +81,9 @@ export function decide(input: DecideInput): Decision {
   const prior = input.shots
     .filter((s) => s.id !== shot.id && s.createdAt < shot.createdAt)
     .sort(newestFirst);
-  const onSetup = prior.filter((s) => s.beanId === bean.id && s.grinderId === shot.grinderId);
+  // מהצד השני של החלפת המספור בחוגה נשאר רק הנוזל שאחרי העצירה
+  const comparableDial = prior.filter((s) => sameNumbering(grinder, s.createdAt, shot.createdAt));
+  const onSetup = comparableDial.filter((s) => s.beanId === bean.id && s.grinderId === shot.grinderId);
   const inBag = onSetup.filter((s) => s.bagId === shot.bagId && isAnalyzable(s));
   const previous = inBag[0] ?? null;
 
@@ -93,12 +95,12 @@ export function decide(input: DecideInput): Decision {
   const recipe = confirmedRecipe(onSetup.filter(sameGear), beanStop(user, bean), refStop);
   const target = targetFor(user, bean, recipe);
   const comparable = comparableTime(shot, refStop);
-  const response = learnGrinderResponse([...prior, shot], grinder, bags, refStop);
+  const response = learnGrinderResponse([...comparableDial, shot], grinder, bags, refStop);
   const drip = typicalDrip([...prior, shot], shot.machineId, shot.basketType);
   const usualDose = recipe?.dose
     ?? (inBag.length >= 3 ? median(inBag.slice(0, 5).map((s) => s.doseGrams)) : user.defaultDoseGrams);
 
-  const dial = grindDial(grinder, [...prior, shot], [...onSetup, shot]);
+  const dial = grindDial(grinder, [...comparableDial, shot], [...onSetup, shot]);
 
   const flowUsable = !isPressurized(shot.basketType)
     && (comparable.status === 'ok' || comparable.status === 'too-fast');

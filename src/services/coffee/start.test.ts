@@ -40,4 +40,28 @@ describe('startRecipe', () => {
     const s = start([1, 2, 3].map((n) => shot(n, { yieldGrams: 32 })), grinder, { ...bean, acceptedStopGrams: 26 });
     expect(s).toMatchObject({ stop: 26, expectedFinal: 30, finalEstimated: false });
   });
+  it('starts one increment above a choke wall of this bean, even from a confirmed recipe', () => {
+    const s = start([good(1, { grindSetting: 12 }), good(2, { grindSetting: 12 }),
+      shot(3, { grindSetting: 12, choked: true, rating: 2 }), shot(4, { grindSetting: 13, rating: 7 })]);
+    expect(s).toMatchObject({ grind: 13 });
+  });
+  it('starts one increment above a choke wall of this bean, from one good shot without a recipe', () => {
+    const s = start([good(1, { grindSetting: 12 }), shot(2, { grindSetting: 12, choked: true, rating: 2 }),
+      shot(3, { grindSetting: 13, rating: 7 })]);
+    expect(s).toMatchObject({ source: 'bean', grind: 13 });
+  });
+  it('a choked shot of another bean does not move the start', () => {
+    const s = start([good(1, { grindSetting: 12 }), good(2, { grindSetting: 12 }),
+      shot(3, { beanId: 'other', grindSetting: 13, choked: true, rating: 2 })]);
+    expect(s).toMatchObject({ grind: 12 });
+  });
+  it('a shot recorded above the grinder scale starts at scaleMax', () => {
+    expect(start([good(1, { grindSetting: 45 })])).toMatchObject({ source: 'bean', grind: 40 });
+  });
+  it('an excluded newest shot on another basket and drip does not change expectedFinal', () => {
+    const ims = [4, 5, 6].map((n) => good(n, { grindSetting: 12, yieldGrams: 31.5 }));
+    const other = [1, 2, 3].map((n) => shot(n, { grindSetting: 12, basketType: 'Other', yieldGrams: 36, rating: 6 }));
+    const s = start([...other, ...ims, shot(7, { basketType: 'Other', yieldGrams: 36, excluded: true })]);
+    expect(s).toMatchObject({ expectedFinal: 31.5, finalEstimated: false });
+  });
 });

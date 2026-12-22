@@ -2,7 +2,7 @@ import type { Bag, Grinder, Shot } from '../../domain/types';
 import { isAnalyzable } from '../shotFilter';
 import { newestFirst, prepSpread, type PrepSpread } from './consistency';
 import { sameNumbering } from './grinderResponse';
-import { isPressurized, measuredStop, round1, round2 } from './measurements';
+import { comparableTime, isPressurized, measuredStop, round1, round2 } from './measurements';
 
 // סיכומים על הרבה שוטים, למסכי הנתונים. אותם מספרים שהמנוע עובד לפיהם
 
@@ -20,4 +20,11 @@ export function latestPrepSpread(
     bags.find((b) => b.id === last.bagId),
   );
   return spread && { ...spread, grind: round2(last.grindSetting), dose: round1(last.doseGrams) };
+}
+
+// הזמן המתוקן לנקודת הייחוס, כשאפשר להשוות אותו. null = לא נכנס לחישובי זמן
+export function comparableSec(shot: Shot, refStop: number): number | null {
+  if (isPressurized(shot.basketType)) return null;
+  const c = comparableTime(shot, refStop);
+  return c.status === 'ok' || c.status === 'too-fast' ? c.sec : null;
 }

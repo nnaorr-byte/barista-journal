@@ -730,14 +730,15 @@ function AdviceReliabilityCard({ shots, grinders, scopeName = null }: {
 
 export function AnalyticsScreen() {
   const data = useLiveQuery(async () => {
-    const [shots, grinders, beans, bags, sessions] = await Promise.all([
+    const [shots, grinders, beans, bags, sessions, users] = await Promise.all([
       db.shots.orderBy('createdAt').toArray(), // ישן→חדש
       db.grinders.toArray(),
       db.beans.toArray(),
       db.bags.toArray(),
       db.dialInSessions.toArray(),
+      db.users.toArray(),
     ]);
-    return { shots, grinders, beans, bags, sessions };
+    return { shots, grinders, beans, bags, sessions, user: users[0] };
   });
   const [wrapped, setWrapped] = useState(false);
   // מסנן קטגוריות — במקום מפל של 15 כרטיסים, מציגים קבוצה אחת בכל פעם
@@ -750,7 +751,7 @@ export function AnalyticsScreen() {
   const [swap, setSwap] = useState<'cat' | 'scope'>('cat');
 
   if (!data) return <ScreenSkeleton cards={3} tiles={4} />;
-  const { shots, grinders, beans, bags, sessions } = data;
+  const { shots, grinders, beans, bags, sessions, user } = data;
 
   if (wrapped) {
     return <CoffeeWrapped shots={shots} beans={beans} onBack={() => setWrapped(false)} />;
@@ -898,7 +899,7 @@ export function AnalyticsScreen() {
             </Field>
             <p className="muted small" style={{ marginTop: -2 }}>
               {scopeId
-                ? `${scoped.length} שוטים בפולים האלה. כל הקטגוריות מחושבות עליהם בלבד. היחיד שנשאר על כל ההיסטוריה הוא עקומת הטריות, כי היא לומדת בכמה ימים מהקלייה הפולים בשיא אצלך, ולזה צריך את כל השקיות. ניתוח הטחינה מכסה את כל השקיות של הפולים שנבחרו, עם תיקון גיל לכל שוט.`
+                ? `${scoped.length} שוטים בפולים האלה. כל הקטגוריות מחושבות עליהם בלבד. היחיד שנשאר על כל ההיסטוריה הוא עקומת הטריות, כי היא לומדת בכמה ימים מהקלייה הפולים בשיא אצלך, ולזה צריך את כל השקיות. ניתוח הטחינה מכסה את כל השקיות של הפולים שנבחרו.`
                 : 'כל השוטים יחד. בגרף הטחינה יופיע קו מפריד בכל החלפת פולים — הקפיצה שם היא פולים חדשים, לא סחיפה.'}
             </p>
             {scopeId && !scopedEnough && (
@@ -965,7 +966,7 @@ export function AnalyticsScreen() {
 
       {/* ניתוח טחינה — מסונן לפולים שנבחרו, על פני כל השקיות שלהם */}
       {show('grind') && (
-        <GrindAnalysisCard beanId={scopeId} shots={shots} bags={bags} beans={beans} grinders={grinders} />
+        <GrindAnalysisCard beanId={scopeId} shots={shots} bags={bags} beans={beans} grinders={grinders} user={user} />
       )}
 
       {/* מדד אמינות המוח: המוח בודק את עצמו */}

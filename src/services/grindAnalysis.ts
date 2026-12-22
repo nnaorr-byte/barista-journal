@@ -1,20 +1,20 @@
 import { shotRatio, type Bag, type Bean, type Grinder, type Shot } from '../domain/types';
 import { analyzable, chokeFloor } from './shotFilter';
-import { computeAgingSlope, roastAgeDays, type AgingSlope } from './aging';
-import { isInTarget, TARGET_RATING } from './stats';
-import type { WindowResolver } from './targetWindow';
+import { roastAgeDays } from './aging';
+import type { InRange } from './coffee/context';
+import { learnGrinderResponse, sameNumbering, type GrinderResponse } from './coffee/grinderResponse';
+import { comparableSec } from './coffee/summary';
+import { TARGET_RATING } from './stats';
 
 // ============================================================
 // ניתוח טחינה — מה דרגת הטחינה תרמה, על פולים אחד
 // ============================================================
 // השאלה: מבין דרגות הטחינה שניסית על הפולים האלה, איזו עבדה, כמה שניות
-// שווה צעד אחד, ומה המסקנה. כל השקיות של אותם פולים נכנסות — לכל שוט
-// מחושב גיל הקלייה של השקית *שלו*, כך שערבוב שקיות לא מזייף את הזמן.
+// שווה צעד אחד, ומה המסקנה. כל השקיות של אותם פולים נכנסות, אבל רק מטחנה
+// אחת ומספור אחד של החוגה: 9 לפני החלפת המספור אינו 9 שאחריה.
 //
-// שני מקורות רעש עומדים בין הטחינה לבין הזמן, ושניהם נמדדו כאן קודם:
-//   1. גיל הקלייה. הגזים מאטים את הזרימה, והזמן מתקצר עם הימים בלי שנגעת
-//      בטחינה. מנוטרל דרך computeAgingSlope — כשהוא מדיד.
-//   2. ההכנה. הפיזור הטבעי על הגדרות זהות הוא 4–5 שניות.
+// הזמנים מושווים אחרי תיקון לאותה עצירה: שוט שנעצר מאוחר לקח יותר זמן
+// בלי קשר לטחינה. הקשר בין הטחינה לזמן נלקח מאותה למידה שהמנוע ממליץ לפיה.
 //
 // לכן המודול הזה **מסרב להכריז מנצחת** כשההפרש קטן מהרעש. "אין הכרעה"
 // הוא תשובה תקפה, ולעיתים קרובות התשובה הנכונה.
@@ -23,25 +23,15 @@ import type { WindowResolver } from './targetWindow';
 const MIN_RATING_GAP = 0.4;
 // כמה שגיאות תקן צריך הפער לעבור כדי שלא יהיה צירוף מקרים
 const SE_MULTIPLIER = 2;
-// דרגה נכנסת להשוואה רק עם מספיק שוטים — שוט בודד אינו ממוצע
-const MIN_SHOTS_PER_GRIND = 2;
-// מינימום לרגרסיית זמן-מול-טחינה
-const MIN_TIME_SHOTS = 6;
-const MIN_TIME_R = 0.5;
-// צעד טחינה שמזיז פחות משנייה אינו כלי עבודה
-const MIN_SEC_PER_STEP = 1;
-
+// דרגה נכנסת להשוואה רק עם מספיק שוטים. שני שוטים באותו דירוג נראים
+// כמו מדידה בלי שגיאה, ומכריזים על מנצחת במקרה
+const MIN_SHOTS_PER_GRIND = 3;
 export interface GrindRow {
   grindSetting: number;
   shots: number;
   avgRating: number;
   ratingStdev: number;
-  /**
-   * זמן העצירה **כפי שנמדד**, ממוצע כשיש כמה שוטים. גולמי בכוונה:
-   * העמודה הזאת היא מה שקרה בכוס, ומספר מתוקנן שמתחזה למדידה שולח
-   * לחפש שוט שלא היה. תיקון הגיל חי רק ברגרסיה למטה, שם הוא נחוץ
-   * כדי להפריד את הטחינה מהגזים.
-   */
+  // הזמן כפי שנמדד, בלי תיקון: העמודה הזאת היא מה שקרה בכוס
   avgTimeSec: number | null;
   minTimeSec: number | null;
   maxTimeSec: number | null;
@@ -90,15 +80,6 @@ export interface SweetSpot {
   timeAvg: number;
 }
 
-export interface TimeVsGrind {
-  secPerStep: number; // שניות לכל צעד אחד בסקאלת המטחנה
-  r: number;
-  shots: number;
-  grinds: number;
-  step: number; // צעד הסקאלה של המטחנה ששימשה
-  meaningful: boolean;
-}
-
 export interface GrindVerdict {
   decisive: boolean;
   best: number;
@@ -118,15 +99,13 @@ export interface GrindAnalysis {
   beanName: string;
   totalShots: number;
   rows: GrindRow[];
-  time: TimeVsGrind | null;
+  response: GrinderResponse | null; // null = הקשר בין הטחינה לזמן עוד לא ברור
   verdict: GrindVerdict | null;
   best: BestShotPick | null;
   sweetSpot: SweetSpot | null;
   winningTime: WinningTime | null;
   floor: number | null;
-  slope: AgingSlope | null;
-  /** האם הרגרסיה הצליחה לנטרל את שיפוע ההזדקנות (הטבלה תמיד גולמית) */
-  ageAdjusted: boolean;
+  points: { shot: Shot; sec: number }[]; // לגרף: הזמן המתוקן של כל שוט
   conclusions: string[];
 }
 
@@ -138,27 +117,32 @@ function stdev(xs: number[]): number {
   return Math.sqrt(xs.reduce((a, x) => a + (x - m) ** 2, 0) / (xs.length - 1));
 }
 
-function median(xs: number[]): number {
-  if (xs.length === 0) return 0;
-  const s = [...xs].sort((a, b) => a - b);
-  const mid = Math.floor(s.length / 2);
-  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
-}
-
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
 // ---- ניתוח ----
-// rawShots: כל השוטים של אותם פולים, גולמיים. השוטים החנוקים נחוצים
-// לקיר הדק ולכן אסור לסנן אותם לפני הכניסה לכאן.
+// shots: כל היומן. הקשר בין טחינה לזמן נלמד מכל הפולים על המטחנה, כמו במנוע,
+// וכל השאר מחושב רק מהשוטים של beanId.
 export function analyzeGrind({
-  rawShots, bags, bean, grinders, resolveWindow,
+  shots, beanId, bags, beans, grinders, inRange, refStop,
 }: {
-  rawShots: Shot[];
+  shots: Shot[];
+  beanId: string;
   bags: Bag[];
-  bean: Bean | undefined;
+  beans: Bean[];
   grinders: Grinder[];
-  resolveWindow: WindowResolver;
+  inRange: InRange;
+  refStop: number;
 }): GrindAnalysis | null {
+  const ofBean = shots.filter((s) => s.beanId === beanId);
+  const grinder = dominantGrinder(ofBean, grinders);
+  if (!grinder) return null;
+  const onGrinder = ofBean
+    .filter((s) => s.grinderId === grinder.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const newest = onGrinder[0];
+  const sameDial = (s: Shot) => sameNumbering(grinder, s.createdAt, newest.createdAt);
+  // השוטים החנוקים נחוצים לקיר הדק, ולכן מסוננים רק אחרי זה
+  const rawShots = onGrinder.filter(sameDial);
   const usable = analyzable(rawShots).filter((s) => s.grindSetting > 0 && s.rating > 0);
   const byGrind = new Map<number, Shot[]>();
   for (const s of usable) {
@@ -170,33 +154,20 @@ export function analyzeGrind({
   if (byGrind.size < 2) return null;
 
   const bagMap = new Map(bags.map((b) => [b.id, b]));
-  const timed = usable.filter((s) => s.brewTimeSec > 0);
-
-  // ---- נטרול גיל ----
-  // שיפוע גלובלי לפולים האלה ולא מקומי בציר הגיל: כאן מתקנים על פני כל
-  // טווח הגילאים שנצפה, ושיפוע מקומי לא היה חל על קצותיו. משמש רק כשהוא
-  // meaningful, ואחרת הזמנים נשארים גולמיים ונאמר כך בפירוש.
-  const slope = computeAgingSlope(timed, bags, null);
-  const ages = timed
-    .map((s) => roastAgeDays(s, bagMap.get(s.bagId)))
-    .filter((a): a is number => a !== null);
-  const refAge = median(ages);
-  const ageAdjusted = !!slope?.meaningful && ages.length > 0;
-  const adjTime = (s: Shot): number => {
-    if (!ageAdjusted || !slope) return s.brewTimeSec;
-    const age = roastAgeDays(s, bagMap.get(s.bagId));
-    if (age === null) return s.brewTimeSec;
-    return s.brewTimeSec - slope.secPerDay * (age - refAge);
-  };
+  const points = usable.flatMap((shot) => {
+    const sec = comparableSec(shot, refStop);
+    return sec === null ? [] : [{ shot, sec }];
+  });
 
   // ---- שורות הטבלה ----
-  const currentGrind = [...usable].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]?.grindSetting;
+  const currentGrind = usable[0]?.grindSetting;
   const rows: GrindRow[] = [...byGrind.entries()]
     .map(([grindSetting, list]) => {
       const withTime = list.filter((s) => s.brewTimeSec > 0);
       const times = withTime.map((s) => s.brewTimeSec);
       const ratings = list.map((s) => s.rating);
-      const inTarget = withTime.filter((s) => isInTarget(s, resolveWindow(s))).length;
+      const judged = list.filter((s) => inRange(s) !== null);
+      const inTarget = judged.filter((s) => inRange(s) && s.rating >= TARGET_RATING).length;
       return {
         grindSetting,
         shots: list.length,
@@ -207,7 +178,7 @@ export function analyzeGrind({
         maxTimeSec: times.length ? Math.max(...times) : null,
         avgRatio: withTime.length ? round1(mean(withTime.map((s) => shotRatio(s)))) : null,
         excellentPct: Math.round((list.filter((s) => s.rating >= TARGET_RATING).length / list.length) * 100),
-        inTargetPct: withTime.length ? Math.round((inTarget / withTime.length) * 100) : null,
+        inTargetPct: judged.length ? Math.round((inTarget / judged.length) * 100) : null,
         isCurrent: grindSetting === currentGrind,
       };
     })
@@ -215,31 +186,29 @@ export function analyzeGrind({
     .sort((a, b) => a.grindSetting - b.grindSetting);
 
   // ---- כמה שניות שווה צעד טחינה ----
-  const step = dominantGrinderStep(timed, grinders);
-  const time = regressTimeOnGrind(timed, adjTime, step);
+  const response = learnGrinderResponse(shots.filter(sameDial), grinder, bags, refStop);
 
   // ---- מי טובה יותר ----
   const verdict = compareTopTwo(rows);
 
   // ---- השוט הכי טוב, והאזור שבו נחתו הטובים ----
-  const best = pickBestShot(usable, resolveWindow, bagMap);
-  const sweetSpot = findSweetSpot(timed);
-  const winningTime = findWinningTime(timed);
+  const best = pickBestShot(usable, inRange, bagMap);
+  const sweetSpot = findSweetSpot(points);
+  const winningTime = findWinningTime(points);
 
   const floor = chokeFloor(rawShots);
   return {
-    beanName: bean?.name ?? 'פולים שנמחקו',
+    beanName: beans.find((b) => b.id === beanId)?.name ?? 'פולים שנמחקו',
     totalShots: usable.length,
     rows,
-    time,
+    response,
     verdict,
     best,
     sweetSpot,
     winningTime,
     floor,
-    slope,
-    ageAdjusted,
-    conclusions: buildConclusions({ rows, time, verdict, best, sweetSpot, winningTime, ageAdjusted, floor }),
+    points,
+    conclusions: buildConclusions({ rows, response, verdict, best, sweetSpot, winningTime, floor, refStop }),
   };
 }
 
@@ -251,9 +220,11 @@ const TARGET_BAND_SEC = 3; // רוחב רצועה מבוקש
 const MAX_BANDS = 4;
 const MIN_BAND_SHOTS = 2;
 
-function findWinningTime(timed: Shot[]): WinningTime | null {
+type TimedShot = { shot: Shot; sec: number };
+
+function findWinningTime(timed: TimedShot[]): WinningTime | null {
   if (timed.length < 4) return null;
-  const times = timed.map((s) => s.brewTimeSec);
+  const times = timed.map((p) => p.sec);
   const lo = Math.min(...times);
   const hi = Math.max(...times);
   const span = hi - lo;
@@ -262,9 +233,9 @@ function findWinningTime(timed: Shot[]): WinningTime | null {
   const count = Math.max(2, Math.min(MAX_BANDS, Math.round(span / TARGET_BAND_SEC)));
   const width = span / count;
   const buckets: Shot[][] = Array.from({ length: count }, () => []);
-  for (const s of timed) {
-    const idx = Math.min(count - 1, Math.floor((s.brewTimeSec - lo) / width));
-    buckets[idx].push(s);
+  for (const p of timed) {
+    const idx = Math.min(count - 1, Math.floor((p.sec - lo) / width));
+    buckets[idx].push(p.shot);
   }
 
   const bands: TimeBand[] = buckets
@@ -309,30 +280,30 @@ function findWinningTime(timed: Shot[]): WinningTime | null {
 // לא נקודה אחת אלא טווח: באיזו טחינה ובאיזה זמן נחתו השוטים הטובים.
 // הסף הוא 8+, ואם אין מספיק כאלה יורדים לשלושת הטובים ביותר — כדי
 // שהתשובה תהיה קיימת גם למי שעדיין לא הגיע ל-8.
-function findSweetSpot(timed: Shot[]): SweetSpot | null {
+function findSweetSpot(timed: TimedShot[]): SweetSpot | null {
   if (timed.length < 3) return null;
-  const sorted = [...timed].sort((a, b) => b.rating - a.rating);
-  const top = sorted[0].rating;
+  const sorted = [...timed].sort((a, b) => b.shot.rating - a.shot.rating);
+  const top = sorted[0].shot.rating;
   // הסף הוא הרמה העליונה שלך, לא "טוב" באופן כללי: 8+ על יומן שכולו 8–10
   // מחזיר כמעט הכול, וטווח שמכיל את כל השוטים אינו אזור מנצח אלא הרשימה.
-  let picked = sorted.filter((s) => s.rating >= Math.max(TARGET_RATING, top - 1));
+  let picked = sorted.filter((p) => p.shot.rating >= Math.max(TARGET_RATING, top - 1));
   // עדיין רוב היומן? מעלים לרמה העליונה בלבד
   if (picked.length > timed.length * 0.6) {
-    const tighter = sorted.filter((s) => s.rating >= top);
+    const tighter = sorted.filter((p) => p.shot.rating >= top);
     if (tighter.length >= 2) picked = tighter;
   }
   if (picked.length < 3) picked = sorted.slice(0, 3);
   if (picked.length < 2) return null;
 
-  const grinds = picked.map((s) => s.grindSetting);
-  const times = picked.map((s) => s.brewTimeSec);
+  const grinds = picked.map((p) => p.shot.grindSetting);
+  const times = picked.map((p) => Math.round(p.sec));
   const counts = new Map<number, number>();
   for (const g of grinds) counts.set(g, (counts.get(g) ?? 0) + 1);
   const grindMode = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
 
   return {
     shots: picked.length,
-    minRating: Math.min(...picked.map((s) => s.rating)),
+    minRating: Math.min(...picked.map((p) => p.shot.rating)),
     grindMin: Math.min(...grinds),
     grindMax: Math.max(...grinds),
     grindMode,
@@ -342,52 +313,12 @@ function findSweetSpot(timed: Shot[]): SweetSpot | null {
   };
 }
 
-// צעד הסקאלה של המטחנה ששימשה הכי הרבה בשוטים האלה. הצעד הוא מה שהופך
-// "שניות לצעד" למספר שאפשר לפעול לפיו, ומטחנות שונות אינן באותה סקאלה.
-function dominantGrinderStep(shots: Shot[], grinders: Grinder[]): number {
+// המטחנה ששימשה הכי הרבה בפולים האלה. מספרים של שתי מטחנות לא משווים
+function dominantGrinder(shots: Shot[], grinders: Grinder[]): Grinder | undefined {
   const counts = new Map<string, number>();
   for (const s of shots) counts.set(s.grinderId, (counts.get(s.grinderId) ?? 0) + 1);
   const topId = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-  const g = grinders.find((x) => x.id === topId);
-  return g && g.scaleStep > 0 ? g.scaleStep : 1;
-}
-
-// רגרסיה לינארית של זמן החליטה על דרגת הטחינה
-function regressTimeOnGrind(
-  shots: Shot[], adjTime: (s: Shot) => number, step: number,
-): TimeVsGrind | null {
-  const grinds = new Set(shots.map((s) => s.grindSetting));
-  if (shots.length < 2 || grinds.size < 2) return null;
-
-  const xs = shots.map((s) => s.grindSetting);
-  const ys = shots.map(adjTime);
-  const mx = mean(xs);
-  const my = mean(ys);
-  let sxy = 0;
-  let sxx = 0;
-  let syy = 0;
-  for (let i = 0; i < xs.length; i++) {
-    const dx = xs[i] - mx;
-    const dy = ys[i] - my;
-    sxy += dx * dy;
-    sxx += dx * dx;
-    syy += dy * dy;
-  }
-  if (sxx <= 0) return null;
-  const perUnit = sxy / sxx;
-  const r = syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0;
-  const secPerStep = perUnit * step;
-  return {
-    secPerStep: round1(secPerStep),
-    r: Math.round(r * 100) / 100,
-    shots: shots.length,
-    grinds: grinds.size,
-    step,
-    meaningful:
-      shots.length >= MIN_TIME_SHOTS
-      && Math.abs(secPerStep) >= MIN_SEC_PER_STEP
-      && Math.abs(r) >= MIN_TIME_R,
-  };
+  return grinders.find((x) => x.id === topId);
 }
 
 // השוואת שתי הדרגות המדורגות הכי גבוה. הפער נחשב אמיתי רק אם הוא עובר
@@ -410,17 +341,11 @@ function compareTopTwo(rows: GrindRow[]): GrindVerdict | null {
   };
 }
 
-// הדירוג דחוס בקצה העליון, ולכן שובר השוויון הראשון הוא קרבה למרכז חלון
-// היעד: מבין שני שוטי 10, זה שנחת באמצע החלון הוא זה שאפשר לחזור עליו.
-function pickBestShot(
-  shots: Shot[], resolveWindow: WindowResolver, bagMap: Map<string, Bag>,
-): BestShotPick | null {
+// הדירוג דחוס בקצה העליון, ולכן שובר השוויון הראשון הוא הזמן: מבין שני
+// שוטי 10, זה שנחת בטווח הוא זה שאפשר לחזור עליו.
+function pickBestShot(shots: Shot[], inRange: InRange, bagMap: Map<string, Bag>): BestShotPick | null {
   if (shots.length === 0) return null;
-  const scored = shots.map((s) => {
-    const w = resolveWindow(s);
-    const center = (w.min + w.max) / 2;
-    return { s, off: s.brewTimeSec > 0 ? Math.abs(s.brewTimeSec - center) : Infinity };
-  });
+  const scored = shots.map((s) => ({ s, off: inRange(s) ? 0 : 1 }));
   scored.sort((x, y) =>
     y.s.rating - x.s.rating
     || x.off - y.off
@@ -433,18 +358,19 @@ function pickBestShot(
 // נגזרת מהמספרים, לא טקסט קבוע. כשאין הכרעה זה נאמר במפורש — זו מסקנה
 // ולא היעדר מסקנה.
 function buildConclusions({
-  rows, time, verdict, best, sweetSpot, winningTime, ageAdjusted, floor,
+  rows, response, verdict, best, sweetSpot, winningTime, floor, refStop,
 }: {
   rows: GrindRow[];
-  time: TimeVsGrind | null;
+  response: GrinderResponse | null;
   verdict: GrindVerdict | null;
   best: BestShotPick | null;
   sweetSpot: SweetSpot | null;
   winningTime: WinningTime | null;
-  ageAdjusted: boolean;
   floor: number | null;
+  refStop: number;
 }): string[] {
   const out: string[] = [];
+  const at = `(זמן מתוקן ל-${refStop} גרם)`;
 
   if (winningTime) {
     const w = winningTime.best;
@@ -453,17 +379,17 @@ function buildConclusions({
       : `טחינה ${w.grindMin}–${w.grindMax}, רובם ${w.grindMode}`;
     if (winningTime.decisive && winningTime.runnerUp) {
       out.push(
-        `זמן החילוץ המנצח שלך: ${w.from}–${w.to} שניות, דירוג ממוצע ${w.avgRating.toFixed(1)} `
+        `זמן החילוץ המנצח שלך: ${w.from}–${w.to} שניות ${at}, דירוג ממוצע ${w.avgRating.toFixed(1)} `
         + `(${w.shots} שוטים, ${grindPart}). הרצועה הבאה אחריה, ${winningTime.runnerUp.from}–`
         + `${winningTime.runnerUp.to} שניות, מקבלת ${winningTime.runnerUp.avgRating.toFixed(1)} — `
         + `פער של ${winningTime.delta.toFixed(1)} נקודות, גדול משגיאת המדידה.`,
       );
     } else if (winningTime.runnerUp) {
       out.push(
-        `הרצועה הטובה ביותר בזמן החילוץ היא ${w.from}–${w.to} שניות (${w.avgRating.toFixed(1)}, `
-        + `${w.shots} שוטים, ${grindPart}), אבל היא לא נפרדת מ-${winningTime.runnerUp.from}–`
-        + `${winningTime.runnerUp.to} שניות: הפער ${winningTime.delta.toFixed(1)} בתוך טווח השגיאה `
-        + `(${winningTime.se.toFixed(1)}). הזמן לבדו עדיין לא מסביר את הדירוג אצלך.`,
+        `הרצועה הטובה ביותר בזמן החילוץ היא ${w.from}–${w.to} שניות ${at}, בדירוג ${w.avgRating.toFixed(1)} `
+        + `(${w.shots} שוטים, ${grindPart}), אבל היא לא נפרדת מ-${winningTime.runnerUp.from}–`
+        + `${winningTime.runnerUp.to} שניות: הפער ${winningTime.delta.toFixed(1)} קטן מדי מול שגיאת `
+        + `המדידה (${winningTime.se.toFixed(1)}). הזמן לבדו עדיין לא מסביר את הדירוג אצלך.`,
       );
     } else {
       out.push(
@@ -482,7 +408,7 @@ function buildConclusions({
       : `${sweetSpot.timeMin}–${sweetSpot.timeMax} שניות`;
     out.push(
       `${sweetSpot.shots} השוטים הטובים שלך (${sweetSpot.minRating}+) יצאו ב${grindPart}, `
-      + `בזמן עצירה של ${timePart} — ממוצע ${sweetSpot.timeAvg}. זה האזור לכוון אליו.`,
+      + `בזמן של ${timePart} ${at}, בממוצע ${sweetSpot.timeAvg}.`,
     );
   }
 
@@ -493,8 +419,8 @@ function buildConclusions({
     );
   } else if (verdict) {
     out.push(
-      `אין הכרעה בין טחינה ${verdict.best} ל-${verdict.other}: ההפרש ${verdict.deltaRating} נקודות, `
-      + `בתוך טווח השגיאה (${verdict.se}). שתיהן עובדות לך באותה מידה, והבחירה ביניהן היא לא מה `
+      `אין הכרעה בין טחינה ${verdict.best} ל-${verdict.other}: ההפרש ${verdict.deltaRating} נקודות `
+      + `קטן מדי מול שגיאת המדידה (${verdict.se}). שתיהן עובדות לך באותה מידה, והבחירה ביניהן היא לא מה `
       + `שיזיז את הכוס — הפאק הוא כן.`,
     );
   }
@@ -503,30 +429,21 @@ function buildConclusions({
   if (verdict && verdict.bestInTargetPct !== null && verdict.otherInTargetPct !== null
       && verdict.bestInTargetPct + 15 < verdict.otherInTargetPct) {
     out.push(
-      `שים לב להיפוך: טחינה ${verdict.other} נוחתת בחלון היעד ב-${verdict.otherInTargetPct}% `
+      `שים לב להיפוך: טחינה ${verdict.other} נוחתת בטווח עם דירוג 8+ ב-${verdict.otherInTargetPct}% `
       + `מהפעמים מול ${verdict.bestInTargetPct}% בטחינה ${verdict.best}. היא פחות מרשימה בשיא `
       + `ויותר צפויה — ולזה קוראים עקביות.`,
     );
   }
 
-  if (time?.meaningful) {
-    const dir = time.secPerStep < 0 ? 'מקצר' : 'מאריך';
+  if (response) {
     out.push(
-      `כל צעד טחינה אחד ${dir} אצלך את זמן החליטה ב-${Math.abs(time.secPerStep)} שניות `
-      + `(${time.shots} שוטים, מתאם ${Math.abs(time.r)}). זה שער ההמרה שלך: אם אתה רחוק `
-      + `${Math.abs(time.secPerStep) * 2} שניות מהיעד — זה שני צעדים, לא ניחוש.`,
+      `כל צעד דק יותר מאריך אצלך את זמן החליטה בערך ב-${round1(response.secPerStep)} שניות `
+      + `(${response.shots} שוטים על המטחנה הזו). ההמלצות משתמשות באותו מספר.`,
     );
-  } else if (time) {
+  } else {
     out.push(
-      `הקשר בין הטחינה לזמן החליטה עדיין לא יוצא מהרעש (${time.shots} שוטים, מתאם ${Math.abs(time.r)}). `
-      + `כדי למדוד אותו צריך כמה שוטים על אותה דרגה בדיוק, ולא דרגה חדשה בכל פעם.`,
-    );
-  }
-
-  if (!ageAdjusted && time) {
-    out.push(
-      'שער ההמרה לא נוקה מהזדקנות הפולים: אין מספיק שוטים על הגדרות זהות בגילאי שקית שונים '
-      + 'כדי למדוד את השיפוע ולנטרל אותו. חלק מההפרש בזמן בין הדרגות עשוי להיות הגזים, לא הטחינה.',
+      'הקשר בין הטחינה לזמן החליטה עדיין לא ברור מהשוטים. כדי למדוד אותו צריך שוטים בשקית אחת '
+      + 'שנבדלים בטחינה בלבד. עד אז ההמלצות זזות בצעדים קטנים וקבועים.',
     );
   }
 
@@ -538,7 +455,7 @@ function buildConclusions({
     const row = rows.find((r) => r.grindSetting === best.shot.grindSetting);
     out.push(
       `השוט הטוב ביותר יצא בטחינה ${best.shot.grindSetting} ביום ${best.roastAge} מהקלייה`
-      + `${row && row.shots >= MIN_SHOTS_PER_GRIND ? '' : ' — אבל זו דרגה שניסית פעם אחת, כך שהוא עדיין לא הוכחה'}.`,
+      + `${row && row.shots >= MIN_SHOTS_PER_GRIND ? '' : ` — אבל יש פחות מ-${MIN_SHOTS_PER_GRIND} שוטים בדרגה הזו, כך שהוא עדיין לא הוכחה`}.`,
     );
   }
 

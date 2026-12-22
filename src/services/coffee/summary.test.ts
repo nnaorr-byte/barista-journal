@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { latestPrepSpread } from './summary';
+import { comparableSec, latestPrepSpread } from './summary';
 import { bag, grinder, shot } from './testData';
 
 describe('latestPrepSpread', () => {
@@ -26,5 +26,15 @@ describe('latestPrepSpread', () => {
   it('is empty without shots or grinder', () => {
     expect(latestPrepSpread([], [bag], [grinder])).toBeNull();
     expect(latestPrepSpread(six, [bag], [])).toBeNull();
+  });
+});
+
+describe('comparableSec', () => {
+  it('corrects the time to the reference stop, or gives nothing', () => {
+    expect(comparableSec(shot(1, { brewTimeSec: 28, yieldStopGrams: 38, yieldGrams: 41 }), 28)).toBeCloseTo(22.2, 1);
+    expect(comparableSec(shot(1, { brewTimeSec: 5 }), 28)).toBe(5);
+    expect(comparableSec(shot(1, { yieldStopGrams: null }), 28)).toBeNull();
+    expect(comparableSec(shot(1, { yieldStopGrams: 15 }), 28)).toBeNull();
+    expect(comparableSec(shot(1, { basketType: 'Pressurized (מקורית)' }), 28)).toBeNull();
   });
 });

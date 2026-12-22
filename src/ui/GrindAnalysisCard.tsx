@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
-import type { Bag, Bean, Grinder, Shot } from '../domain/types';
+import type { Bag, Bean, Grinder, Shot, UserProfile } from '../domain/types';
 import { analyzeGrind } from '../services/grindAnalysis';
-import { makePersonalWindowResolver } from '../services/targetWindow';
+import { makeInRange } from '../services/coffee/context';
+import { DEFAULT_STOP_GRAMS } from '../services/coffee/target';
 import { ScatterChart } from './charts';
 import { CountUp, EmptyState, StatTile } from './components';
 import { formatDateTime, shotWeights } from './labels';
@@ -14,24 +15,22 @@ import { BulbIcon, GearIcon, TargetIcon, TimerIcon, TrophyIcon } from './icons';
 //
 // beanId ריק = "כל הפולים יחד" במסנן. השוואת טחינה בין זני פולים שונים
 // חסרת משמעות — לכל זן קיר דק אחר וחלון זמן אחר — ולכן נעצרים כאן.
-export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders }: {
+export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }: {
   beanId: string;
   shots: Shot[];
   bags: Bag[];
   beans: Bean[];
   grinders: Grinder[];
+  user: UserProfile | undefined;
 }) {
+  const refStop = user?.preferredStopGrams ?? DEFAULT_STOP_GRAMS;
   const analysis = useMemo(() => {
     if (!beanId) return null;
-    const beanShots = shots.filter((s) => s.beanId === beanId);
     return analyzeGrind({
-      rawShots: beanShots,
-      bags,
-      bean: beans.find((b) => b.id === beanId),
-      grinders,
-      resolveWindow: makePersonalWindowResolver(beans, bags, shots),
+      shots, beanId, bags, beans, grinders, refStop,
+      inRange: makeInRange(user, beans, grinders, shots),
     });
-  }, [beanId, shots, bags, beans, grinders]);
+  }, [beanId, shots, bags, beans, grinders, user, refStop]);
 
   if (!beanId) {
     return (
@@ -59,16 +58,14 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders }: {
     );
   }
 
-  const { rows, time, verdict, best, sweetSpot, winningTime, floor, conclusions, beanName, totalShots } = analysis;
+  const { rows, response, verdict, best, sweetSpot, winningTime, floor, points, conclusions, beanName, totalShots } = analysis;
 
-  const scatter = shots
-    .filter((s) => s.beanId === beanId && s.grindSetting > 0 && s.brewTimeSec > 0 && !s.excluded && !s.choked)
-    .map((s) => ({
-      x: s.grindSetting,
-      y: s.brewTimeSec,
-      highlight: s.rating >= 8,
-      label: `טחינה ${s.grindSetting}: ${s.brewTimeSec} שניות · דירוג ${s.rating}`,
-    }));
+  const scatter = points.map(({ shot, sec }) => ({
+    x: shot.grindSetting,
+    y: sec,
+    highlight: shot.rating >= 8,
+    label: `טחינה ${shot.grindSetting}: ${shot.brewTimeSec} שניות, שהן ${Math.round(sec)} ל-${refStop} גרם · דירוג ${shot.rating}`,
+  }));
 
   return (
     <>
@@ -76,7 +73,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders }: {
         <h2><GearIcon size={20} /> ניתוח טחינה — {beanName}</h2>
         <p className="muted small" style={{ marginTop: 0 }}>
           {totalShots} שוטים ברי-ניתוח על {rows.length} דרגות טחינה, מכל השקיות של הפולים האלה.
-          זמן העצירה בטבלה הוא מה שנמדד בפועל — ממוצע כשיש כמה שוטים על אותה דרגה.
+          רק המטחנה הראשית, ורק במספור הנוכחי שלה. הזמן בטבלה הוא מה שנמדד בפועל, ממוצע כשיש כמה שוטים על אותה דרגה.
         </p>
 
         <div style={{ overflowX: 'auto' }}>
@@ -88,7 +85,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders }: {
                 <th>דירוג</th>
                 <th>זמן עצירה</th>
                 <th>יחס</th>
-                <th>בחלון</th>
+                <th>בטווח</th>
               </tr>
             </thead>
             <tbody>
@@ -120,8 +117,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders }: {
         </div>
         <p className="muted small" style={{ marginTop: 8 }}>
           המספר הקטן מתחת לזמן הוא הטווח בפועל — הכי מהיר עד הכי איטי על אותה דרגה.
-          "בחלון" = אחוז השוטים שנחתו גם בזמן היעד של הפולים האלה וגם בדירוג 8+. הוא מפריד
-          טוב יותר מהדירוג לבדו, כי הדירוגים שלך דחוסים בקצה העליון.
+          "בטווח" = אחוז השוטים שהזמן שלהם היה בטווח שלך וגם קיבלו 8+, מתוך השוטים שאפשר להשוות.
         </p>
       </div>
 
@@ -142,40 +138,38 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders }: {
         </div>
       )}
 
-      {/* שער ההמרה: צעד טחינה → שניות */}
-      {time && (
-        <div className="card">
+      {/* צעד טחינה → שניות. אותו מספר שההמלצות משתמשות בו */}
+      <div className="card">
           <h2><TimerIcon size={20} /> מה הטחינה עושה לזמן</h2>
-          {time.meaningful ? (
-            <div className="stat-grid cols-3">
+          {response ? (
+            <div className="stat-grid">
               <StatTile
-                value={<CountUp value={time.secPerStep} decimals={1} prefix={time.secPerStep > 0 ? '+' : ''} suffix="s" />}
-                label="לכל צעד טחינה"
+                value={<CountUp value={response.secPerStep} decimals={1} prefix="+" suffix="s" />}
+                label="לכל צעד דק יותר"
               />
-              <StatTile value={<CountUp value={Math.abs(time.r)} decimals={2} />} label="חוזק הקשר" />
-              <StatTile value={<CountUp value={time.shots} />} label="שוטים במדידה" />
+              <StatTile value={<CountUp value={response.shots} />} label="שוטים במדידה" />
             </div>
           ) : (
             <p className="small" style={{ color: 'var(--warn)' }}>
-              הקשר בין הטחינה לזמן עדיין לא יוצא מהרעש — {time.shots} שוטים, מתאם {Math.abs(time.r).toFixed(2)}.
+              הקשר בין הטחינה לזמן עדיין לא ברור מהשוטים.
             </p>
           )}
           {scatter.length >= 2 && (
             <>
-              <ScatterChart points={scatter} xLabel="דרגת טחינה" yLabel="זמן חליטה (שנ')" />
+              <ScatterChart points={scatter} xLabel="דרגת טחינה" yLabel={`זמן ל-${refStop} גרם (שנ')`} />
               <p className="muted small">
                 ● מלא = שוט מצוין (8+) · ○ מתאר = השאר. שיפוע ברור משמאל לימין הוא הטחינה;
                 עמודה מפוזרת על דרגה אחת היא ההכנה.
               </p>
             </>
           )}
-        </div>
-      )}
+      </div>
 
       {/* זמן החילוץ המנצח — משווה רצועות זמן לפי הדירוג שהן מייצרות */}
       {winningTime && (
         <div className={`card${winningTime.decisive ? ' accent' : ''}`}>
           <h2><TimerIcon size={20} /> זמן החילוץ המנצח</h2>
+          <p className="muted small" style={{ marginTop: 0 }}>הזמנים כאן מתוקנים לעצירה ב-{refStop} גרם.</p>
           <div className="stat-grid cols-3">
             {/* טווח = שני מספרים, ולכן שתי ספירות. הקו ביניהם נשאר במקומו */}
             <StatTile
@@ -221,7 +215,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders }: {
             {winningTime.decisive
               ? `הפער מהרצועה הבאה הוא ${winningTime.delta.toFixed(1)} נקודות, גדול מפי שניים משגיאת המדידה (${winningTime.se.toFixed(1)}) — זו רצועת זמן אמיתית ולא מקרה.`
               : winningTime.runnerUp
-                ? `הפער מהרצועה הבאה הוא ${winningTime.delta.toFixed(1)} נקודות בלבד, בתוך טווח השגיאה (${winningTime.se.toFixed(1)}). הרצועה מובילה, אבל עדיין לא מוכחת.`
+                ? `הפער מהרצועה הבאה הוא ${winningTime.delta.toFixed(1)} נקודות, קטן מדי מול שגיאת המדידה (${winningTime.se.toFixed(1)}). הרצועה מובילה, אבל עדיין לא מוכחת.`
                 : 'כל השוטים שלך ברצועת זמן אחת — אין רצועה שנייה להשוות אליה.'}
             {' '}הרצועות נגזרות מטווח הזמנים שלך בפועל, לא מסולם קבוע.
           </p>
@@ -243,13 +237,13 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders }: {
               value={sweetSpot.timeMin === sweetSpot.timeMax
                 ? <CountUp value={sweetSpot.timeMin} suffix="s" />
                 : <><CountUp value={sweetSpot.timeMin} />–<CountUp value={sweetSpot.timeMax} suffix="s" /></>}
-              label="טווח זמן עצירה"
+              label={`טווח זמן ל-${refStop} גרם`}
             />
             <StatTile value={<CountUp value={sweetSpot.shots} />} label={`שוטים ${sweetSpot.minRating}+`} />
           </div>
           <p className="muted small" style={{ marginTop: 10 }}>
-            רוב השוטים הטובים נחתו על טחינה <b>{sweetSpot.grindMode}</b>, בזמן עצירה ממוצע של{' '}
-            <b>{sweetSpot.timeAvg} שניות</b>. זה היעד — לא מספר בודד אלא חלון שאתה כבר יודע לפגוע בו.
+            רוב השוטים הטובים נחתו על טחינה <b>{sweetSpot.grindMode}</b>, בזמן ממוצע של{' '}
+            <b>{sweetSpot.timeAvg} שניות</b>, מתוקן לעצירה ב-{refStop} גרם.
           </p>
         </div>
       )}

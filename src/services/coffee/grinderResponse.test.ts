@@ -88,6 +88,14 @@ describe('learnGrinderResponse, edge cases', () => {
     expect(learn(learned4, { ...grinder, scaleStep: 0.125 })?.secPerStep).toBeCloseTo(0.5);
     expect(learn(learned4, { ...grinder, scaleStep: 0.1225 })).toBeNull();
   });
+  it('centres each bag on its own mean, not on the pooled mean', () => {
+    const two = [
+      ...[14, 15, 14].map((grindSetting, i) => shot(i, { id: `a${i}`, bagId: 'a', grindSetting, brewTimeSec: [33, 29, 33][i] })),
+      ...[16, 17, 16].map((grindSetting, i) => shot(10 + i, { id: `z${i}`, bagId: 'z', grindSetting, brewTimeSec: [35, 31, 35][i] })),
+    ];
+    expect(learn(two)?.secPerStep).toBeCloseTo(4);
+    expect(learn(two)).toMatchObject({ shots: 6 });
+  });
   it('removes roast-age drift before reading the grind effect', () => {
     // 9 shots, one a day. Grind cycles 14, 15, 16 and the time drifts +0.5 s a day.
     const aged = Array.from({ length: 9 }, (_, i) => {
@@ -95,7 +103,9 @@ describe('learnGrinderResponse, edge cases', () => {
       return shot(i, { id: `a${i}`, bagId: 'aged', grindSetting: g, brewTimeSec: 29 + (15 - g) * 4 + 0.5 * i });
     });
     const agedBag = { ...bag, id: 'aged', roastDate: '2026-01-01' };
-    expect(learnGrinderResponse(aged, grinder, [agedBag], 28)?.secPerStep).toBeCloseTo(4, 1);
+    // a different bag comes first, so the correction must match by bag id, not by position
+    const otherBag = { ...bag, id: 'other', roastDate: '2025-12-01' };
+    expect(learnGrinderResponse(aged, grinder, [otherBag, agedBag], 28)?.secPerStep).toBeCloseTo(4, 1);
     // without a roast date the drift cannot be removed, so the grind effect reads low
     expect(learnGrinderResponse(aged, grinder, [bag], 28)?.secPerStep).toBeCloseTo(3.5, 1);
   });

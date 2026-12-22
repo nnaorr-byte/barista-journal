@@ -26,6 +26,13 @@ const SE_MULTIPLIER = 2;
 // דרגה נכנסת להשוואה רק עם מספיק שוטים. שני שוטים באותו דירוג נראים
 // כמו מדידה בלי שגיאה, ומכריזים על מנצחת במקרה
 const MIN_SHOTS_PER_GRIND = 3;
+// פיזור הדירוג לחישוב שגיאת התקן לא יורד מזה: שלושה דירוגים זהים אינם מדידה בלי שגיאה
+const MIN_RATING_STDEV = 0.5;
+// מתחת לזה אחוז ה"בטווח" לא מספיק כדי לקרוא לדרגה עקבית יותר
+const MIN_JUDGED_SHOTS = 3;
+export const NO_RESPONSE_TEXT = 'הקשר בין הטחינה לזמן עדיין לא ברור. צריך לפחות 6 שוטים עם משקל עצירה, '
+  + 'בשקית אחת ובכמה דרגות טחינה, וגם אז הקשר צריך להיות עקבי.';
+
 export interface GrindRow {
   grindSetting: number;
   shots: number;
@@ -38,6 +45,7 @@ export interface GrindRow {
   avgRatio: number | null;
   excellentPct: number;
   inTargetPct: number | null;
+  judgedShots: number; // כמה שוטים אפשר היה לשפוט, המכנה של inTargetPct
   isCurrent: boolean;
 }
 
@@ -51,6 +59,7 @@ export interface TimeBand {
   grindMode: number;
   grindMin: number;
   grindMax: number;
+  grindMajority: boolean; // האם grindMode מחזיקה יותר מחצי מהשוטים ברצועה
 }
 
 /**
@@ -75,6 +84,7 @@ export interface SweetSpot {
   grindMin: number;
   grindMax: number;
   grindMode: number; // הדרגה שחוזרת הכי הרבה בין הטובים
+  grindMajority: boolean; // האם היא מחזיקה יותר מחצי מהם
   timeMin: number;
   timeMax: number;
   timeAvg: number;
@@ -97,7 +107,9 @@ export interface BestShotPick {
 
 export interface GrindAnalysis {
   beanName: string;
+  grinderName: string;
   totalShots: number;
+  untimed: number; // שוטים ברי-ניתוח בלי זמן שאפשר להשוות
   rows: GrindRow[];
   response: GrinderResponse | null; // null = הקשר בין הטחינה לזמן עוד לא ברור
   verdict: GrindVerdict | null;
@@ -119,6 +131,13 @@ function stdev(xs: number[]): number {
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
+// שגיאת התקן של הפער בין שני ממוצעי דירוג
+function gapError(a: { ratingStdev: number; shots: number }, b: { ratingStdev: number; shots: number }): number {
+  const part = (x: { ratingStdev: number; shots: number }) =>
+    Math.max(x.ratingStdev, MIN_RATING_STDEV) ** 2 / x.shots;
+  return Math.sqrt(part(a) + part(b));
+}
+
 // ---- ניתוח ----
 // shots: כל היומן. הקשר בין טחינה לזמן נלמד מכל הפולים על המטחנה, כמו במנוע,
 // וכל השאר מחושב רק מהשוטים של beanId.
@@ -134,15 +153,12 @@ export function analyzeGrind({
   refStop: number;
 }): GrindAnalysis | null {
   const ofBean = shots.filter((s) => s.beanId === beanId);
-  const grinder = dominantGrinder(ofBean, grinders);
+  const newestFirst = [...ofBean].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const grinder = currentGrinder(newestFirst, grinders);
   if (!grinder) return null;
-  const onGrinder = ofBean
-    .filter((s) => s.grinderId === grinder.id)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const newest = onGrinder[0];
-  const sameDial = (s: Shot) => sameNumbering(grinder, s.createdAt, newest.createdAt);
+  const sameDial = (s: Shot) => sameNumbering(grinder, s.createdAt);
   // השוטים החנוקים נחוצים לקיר הדק, ולכן מסוננים רק אחרי זה
-  const rawShots = onGrinder.filter(sameDial);
+  const rawShots = newestFirst.filter((s) => s.grinderId === grinder.id && sameDial(s));
   const usable = analyzable(rawShots).filter((s) => s.grindSetting > 0 && s.rating > 0);
   const byGrind = new Map<number, Shot[]>();
   for (const s of usable) {
@@ -179,6 +195,7 @@ export function analyzeGrind({
         avgRatio: withTime.length ? round1(mean(withTime.map((s) => shotRatio(s)))) : null,
         excellentPct: Math.round((list.filter((s) => s.rating >= TARGET_RATING).length / list.length) * 100),
         inTargetPct: judged.length ? Math.round((inTarget / judged.length) * 100) : null,
+        judgedShots: judged.length,
         isCurrent: grindSetting === currentGrind,
       };
     })
@@ -199,7 +216,9 @@ export function analyzeGrind({
   const floor = chokeFloor(rawShots);
   return {
     beanName: beans.find((b) => b.id === beanId)?.name ?? 'פולים שנמחקו',
+    grinderName: grinder.name,
     totalShots: usable.length,
+    untimed: usable.length - points.length,
     rows,
     response,
     verdict,
@@ -218,7 +237,7 @@ export function analyzeGrind({
 // בין 29 ל-36 היה מקבל מסולם קבוע רצועה אחת ותשובה ריקה.
 const TARGET_BAND_SEC = 3; // רוחב רצועה מבוקש
 const MAX_BANDS = 4;
-const MIN_BAND_SHOTS = 2;
+const MIN_BAND_SHOTS = 3;
 
 type TimedShot = { shot: Shot; sec: number };
 
@@ -255,6 +274,7 @@ function findWinningTime(timed: TimedShot[]): WinningTime | null {
         grindMode: [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0],
         grindMin: Math.min(...grinds),
         grindMax: Math.max(...grinds),
+        grindMajority: Math.max(...counts.values()) * 2 > list.length,
       };
     })
     .filter((b): b is TimeBand => b !== null)
@@ -262,9 +282,7 @@ function findWinningTime(timed: TimedShot[]): WinningTime | null {
 
   if (bands.length === 0) return null;
   const [bestBand, runnerUp = null] = bands;
-  const se = runnerUp
-    ? Math.sqrt((bestBand.ratingStdev ** 2) / bestBand.shots + (runnerUp.ratingStdev ** 2) / runnerUp.shots)
-    : 0;
+  const se = runnerUp ? gapError(bestBand, runnerUp) : 0;
   const delta = runnerUp ? bestBand.avgRating - runnerUp.avgRating : 0;
   return {
     bands,
@@ -307,18 +325,21 @@ function findSweetSpot(timed: TimedShot[]): SweetSpot | null {
     grindMin: Math.min(...grinds),
     grindMax: Math.max(...grinds),
     grindMode,
+    grindMajority: counts.get(grindMode)! * 2 > picked.length,
     timeMin: Math.min(...times),
     timeMax: Math.max(...times),
     timeAvg: round1(mean(times)),
   };
 }
 
-// המטחנה ששימשה הכי הרבה בפולים האלה. מספרים של שתי מטחנות לא משווים
-function dominantGrinder(shots: Shot[], grinders: Grinder[]): Grinder | undefined {
-  const counts = new Map<string, number>();
-  for (const s of shots) counts.set(s.grinderId, (counts.get(s.grinderId) ?? 0) + 1);
-  const topId = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-  return grinders.find((x) => x.id === topId);
+// המטחנה של השוט החדש ביותר בפולים האלה שהמטחנה שלו עדיין קיימת.
+// מספרים של שתי מטחנות לא משווים
+function currentGrinder(newestFirst: Shot[], grinders: Grinder[]): Grinder | undefined {
+  for (const s of newestFirst) {
+    const grinder = grinders.find((g) => g.id === s.grinderId);
+    if (grinder) return grinder;
+  }
+  return undefined;
 }
 
 // השוואת שתי הדרגות המדורגות הכי גבוה. הפער נחשב אמיתי רק אם הוא עובר
@@ -328,7 +349,7 @@ function compareTopTwo(rows: GrindRow[]): GrindVerdict | null {
   const eligible = rows.filter((r) => r.shots >= MIN_SHOTS_PER_GRIND);
   if (eligible.length < 2) return null;
   const [a, b] = [...eligible].sort((x, y) => y.avgRating - x.avgRating);
-  const se = Math.sqrt((a.ratingStdev ** 2) / a.shots + (b.ratingStdev ** 2) / b.shots);
+  const se = gapError(a, b);
   const delta = a.avgRating - b.avgRating;
   return {
     decisive: delta >= MIN_RATING_GAP && delta > SE_MULTIPLIER * se,
@@ -376,7 +397,7 @@ function buildConclusions({
     const w = winningTime.best;
     const grindPart = w.grindMin === w.grindMax
       ? `טחינה ${w.grindMin}`
-      : `טחינה ${w.grindMin}–${w.grindMax}, רובם ${w.grindMode}`;
+      : `טחינה ${w.grindMin}–${w.grindMax}${w.grindMajority ? `, רובם ${w.grindMode}` : ''}`;
     if (winningTime.decisive && winningTime.runnerUp) {
       out.push(
         `זמן החילוץ המנצח שלך: ${w.from}–${w.to} שניות ${at}, דירוג ממוצע ${w.avgRating.toFixed(1)} `
@@ -393,8 +414,7 @@ function buildConclusions({
       );
     } else {
       out.push(
-        `כל השוטים המדורגים שלך נופלים ברצועת זמן אחת, ${w.from}–${w.to} שניות `
-        + `(${grindPart}). אין רצועה שנייה להשוות אליה — נסה במכוון זמן אחר כדי לדעת.`,
+        `רק ברצועה אחת, ${w.from}–${w.to} שניות, יש לפחות ${MIN_BAND_SHOTS} שוטים שאפשר להשוות. אין רצועה שנייה להשוות אליה.`,
       );
     }
   }
@@ -402,7 +422,7 @@ function buildConclusions({
   if (sweetSpot) {
     const grindPart = sweetSpot.grindMin === sweetSpot.grindMax
       ? `טחינה ${sweetSpot.grindMin}`
-      : `טחינה ${sweetSpot.grindMin}–${sweetSpot.grindMax} (רובם על ${sweetSpot.grindMode})`;
+      : `טחינה ${sweetSpot.grindMin}–${sweetSpot.grindMax}${sweetSpot.grindMajority ? ` (רובם על ${sweetSpot.grindMode})` : ''}`;
     const timePart = sweetSpot.timeMin === sweetSpot.timeMax
       ? `${sweetSpot.timeMin} שניות`
       : `${sweetSpot.timeMin}–${sweetSpot.timeMax} שניות`;
@@ -420,13 +440,15 @@ function buildConclusions({
   } else if (verdict) {
     out.push(
       `אין הכרעה בין טחינה ${verdict.best} ל-${verdict.other}: ההפרש ${verdict.deltaRating} נקודות `
-      + `קטן מדי מול שגיאת המדידה (${verdict.se}). שתיהן עובדות לך באותה מידה, והבחירה ביניהן היא לא מה `
-      + `שיזיז את הכוס — הפאק הוא כן.`,
+      + `קטן מדי מול שגיאת המדידה (${verdict.se}). מהשוטים האלה אי אפשר לדעת אם אחת מהן טובה יותר.`,
     );
   }
 
   // ההצלבה המעניינת: מי שמנצחת בדירוג לא בהכרח מנצחת בחזרתיות
+  const enoughJudged = (grind: number) =>
+    rows.some((r) => r.grindSetting === grind && r.judgedShots >= MIN_JUDGED_SHOTS);
   if (verdict && verdict.bestInTargetPct !== null && verdict.otherInTargetPct !== null
+      && enoughJudged(verdict.best) && enoughJudged(verdict.other)
       && verdict.bestInTargetPct + 15 < verdict.otherInTargetPct) {
     out.push(
       `שים לב להיפוך: טחינה ${verdict.other} נוחתת בטווח עם דירוג 8+ ב-${verdict.otherInTargetPct}% `
@@ -441,10 +463,7 @@ function buildConclusions({
       + `(${response.shots} שוטים על המטחנה הזו). ההמלצות משתמשות באותו מספר.`,
     );
   } else {
-    out.push(
-      'הקשר בין הטחינה לזמן החליטה עדיין לא ברור מהשוטים. כדי למדוד אותו צריך שוטים בשקית אחת '
-      + 'שנבדלים בטחינה בלבד. עד אז ההמלצות זזות בצעדים קטנים וקבועים.',
-    );
+    out.push(NO_RESPONSE_TEXT);
   }
 
   if (floor !== null) {

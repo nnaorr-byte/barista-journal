@@ -203,9 +203,9 @@ export interface AiAdvice {
 
 export type DialInStatus = 'active' | 'dialed-in' | 'abandoned';
 
-// full    — פולים שלא הכרנו: התהליך המלא של DIAL IN v2.0.
-// recheck — שקית נוספת של פולים שכבר כוילו: אותם שלבים, אבל נזרעים
-//           מהמתכון השמור. רק תאריך הקלייה השתנה, לא הפולים.
+// full    — פולים בלי מתכון מאושר.
+// recheck — שקית נוספת של פולים עם מתכון מאושר: אותם שלבים, ומתחילים
+//           מהטחינה ומהטמפרטורה שלו.
 export type DialInKind = 'full' | 'recheck';
 
 export type DialInPhase =
@@ -226,9 +226,10 @@ export interface DialInSession {
   // כבר יושבים ב-IndexedDB בלי השדות האלה, ונופלים לברירות המחדל.
   kind?: DialInKind;
   phase?: DialInPhase;
-  targetYieldGrams?: number; // ה-Yield שאליו חוזרים כשמשנים טחינה
-  lockedDoseGrams?: number; // Dose קפוא עד סוף הכיול (עיקרון הזהב 3)
-  sweetSpotBestShotId?: ID | null; // הטוב ביותר עד כה בשלב הציד
+  // שלושת אלה נכתבו רק על ידי המנוע הישן
+  targetYieldGrams?: number;
+  lockedDoseGrams?: number;
+  sweetSpotBestShotId?: ID | null;
 }
 
 // מצב הכיול אחרי השוט הזה. נשמר בתוך ההמלצה של כל שוט, ומשמש גם

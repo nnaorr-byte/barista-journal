@@ -6,18 +6,17 @@ import { confidenceLabel } from '../services/recommendation';
 import { nextShotRecommendation, repeatShot } from '../services/nextShot';
 import { checkShot, parseNumber } from '../services/shotForm';
 import { shotMetrics } from '../services/coffee/measurements';
-import { aiRecommend, type AiAdvice } from '../services/aiEngine';
-import { DIAL_IN_DEFAULT_YIELD } from '../services/dialInEngine';
-import { computeAgingSlope, computeRepeatability } from '../services/aging';
-import { computeTargetWindow } from '../services/targetWindow';
-import { analyzable } from '../services/shotFilter';
+import { sessionRecipe, shotToKeep } from '../services/coffee/dialIn';
+import { startRecipe } from '../services/coffee/start';
+import { DEFAULT_STOP_GRAMS } from '../services/coffee/target';
 import type {
-  Bag, DialInSession, FlowSeen, MachineTempSetting, QualityLevel, Shot, ShotRecommendation, Strength, TasteTag,
+  AiAdvice, Bag, DialInSession, FlowSeen, MachineTempSetting, QualityLevel, Shot, ShotRecommendation, Strength, TasteTag,
 } from '../domain/types';
 import { Chips, CountUp, DialInLadder, Field, RatingPicker, ScreenSkeleton, StatTile, VsPreviousPicker } from './components';
 import { QUALITY_LABELS, TASTE_LABELS, TEMP_LABELS } from './labels';
-import { BoltIcon, BrainIcon, BulbIcon, CheckIcon, ChevronDownIcon, ClipboardIcon, CupIcon, PlusIcon, SaveIcon, StarIcon, TargetIcon, TimerIcon, TrophyIcon, WarnIcon } from './icons';
+import { BoltIcon, BrainIcon, CheckIcon, ChevronDownIcon, ClipboardIcon, CupIcon, PlusIcon, SaveIcon, StarIcon, TargetIcon, TimerIcon, TrophyIcon, WarnIcon } from './icons';
 import { Celebration } from './Celebration';
+import { AdviceBasis, StopOffer } from './AdviceParts';
 import { ShotCheckMessages, StrengthAndFlow, WeightFields } from './ShotInputs';
 import type { Screen } from '../App';
 
@@ -283,18 +282,20 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   // הסשן עצמו נפתח בשמירת השוט הראשון, אבל ההודעה צריכה להגיע לפני:
   // שקית חדשה = תהליך, לא עוד שוט. אותה חוקיות בדיוק כמו בשמירה.
   const pendingDialIn = !!selectedBag && shots.every((s) => s.bagId !== selectedBag.id);
-  const pendingDialInKind =
-    pendingDialIn &&
-    shots.some((s) => s.beanId === beanId && s.bagId !== bagId && (s.favorite || s.rating >= 8))
-      ? 'recheck'
-      : 'full';
+  // "בדיקה חוזרת" רק כשיש לפולים מתכון מאושר להתחיל ממנו
+  const pendingDialInKind = pendingDialIn && user && selectedBean
+    && startRecipe({
+      user, bean: selectedBean, shots,
+      grinder: selectedGrinder ?? grinders.find((g) => g.isDefault) ?? grinders[0],
+    }).source === 'recipe' ? 'recheck' : 'full';
 
   // המתכון השמור (⭐) העדכני ביותר עבור הפולים שנבחרו
   const recipeShot = beanId
     ? shots.find((s) => s.beanId === beanId && s.favorite) ?? null
     : null;
 
-  const currentGrinderId = grinderId || (grinders.find((g) => g.isDefault) ?? grinders[0])?.id;
+  // מטחנה שנמחקה עדיין רשומה בשוט ישן — נופלים לברירת המחדל
+  const currentGrinderId = (selectedGrinder ?? grinders.find((g) => g.isDefault) ?? grinders[0])?.id;
 
   function recommendationFor(bean: typeof selectedBean, bag: Bag | undefined, gId: string | undefined) {
     if (!bean || !bag || !user) return null;
@@ -386,7 +387,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
       return;
     }
     // ציוד עלול לחסר (DB רוקן / נמחק) — לא נותנים לגישה לזרוק שגיאת "אחסון" מטעה
-    const gId = grinderId || grinders.find((g) => g.isDefault)?.id || grinders[0]?.id;
+    const gId = currentGrinderId;
     if (!machine || !gId) {
       setSaveError('לא נמצא ציוד לשמירה (מכונה או מטחנה). הוסף מכונה ומטחנה בהגדרות ונסה שוב.');
       return;
@@ -395,27 +396,10 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     setSaveError(null);
     try {
 
-      // ---- תהליך ה-DIAL IN ----
-      // שקית חדשה בלי שוטים פותחת סשן כיול. פולים שכבר כוילו בעבר מקבלים
-      // "recheck": אותם שלבים, אבל נזרעים מהמתכון השמור — רק תאריך הקלייה
-      // השתנה, לא הפולים. הסשן נסגר רק באישור המשתמש (ראו confirmDialIn).
-      const bagShots = shots.filter((s) => s.bagId === selectedBag.id);
+      // שקית חדשה בלי שוטים פותחת כיול. הוא נסגר רק באישור המשתמש (confirmDialIn)
       let session = await dialInRepo.activeForBag(selectedBag.id);
-      if (!session && bagShots.length === 0) {
-        const priorBeanShots = shots.filter(
-          (s) => s.beanId === selectedBean.id && s.bagId !== selectedBag.id,
-        );
-        const savedRecipe =
-          priorBeanShots.find((s) => s.favorite) ??
-          priorBeanShots.filter((s) => s.rating >= 8).sort((a, b) => b.rating - a.rating)[0] ??
-          null;
-        session = await dialInRepo.start(user.id, selectedBag.id, {
-          kind: savedRecipe ? 'recheck' : 'full',
-          targetYieldGrams: savedRecipe?.yieldGrams ?? DIAL_IN_DEFAULT_YIELD,
-          // ה-Dose קפוא על מה שנמדד בפועל בשוט הראשון — זו נקודת הייחוס
-          // || ולא ?? — parseFloat על שדה ריק מחזיר NaN, לא null
-          lockedDoseGrams: savedRecipe?.doseGrams || parseFloat(dose) || user.defaultDoseGrams || 16,
-        });
+      if (!session && pendingDialIn) {
+        session = await dialInRepo.start(user.id, selectedBag.id, pendingDialInKind);
       }
 
       const shot = await shotRepo.create({
@@ -450,85 +434,32 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
 
       // בדיקת "משתנה אחד בלבד" מול השוט הקודם באותו סשן
       setMultiVarWarning(session ? await checkOneVariable(shot, session.id) : null);
-      setDialInSession(session ?? null);
-      const openSession = session;
-      // שוטי הסשן מהישן לחדש, כולל זה שזה עתה נשמר
-      const sessionShots = openSession
-        ? [...shots.filter((s) => s.dialInSessionId === openSession.id), shot]
-            .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-        : [];
 
-      // מוח ה-AI: היסטוריית הפולים על המטחנה הנוכחית בלבד (דרגות טחינה
-      // אינן ברות-השוואה בין מטחנות) + השוט שזה עתה נשמר
-      const beanAll = shots.filter((s) => s.beanId === selectedBean.id); // מהחדש לישן
-      const grinderChanged = beanAll.length > 0 && beanAll[0].grinderId !== gId;
-      const beanHistory = beanAll
-        .filter((s) => s.grinderId === gId)
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-      beanHistory.push(shot);
-      // נתוני הזדקנות: פער מהשוט הקודם על הפולים + גיל הקלייה בזמן השוט
-      const prevShot = beanHistory.length >= 2 ? beanHistory[beanHistory.length - 2] : null;
-      const agingGapDays = prevShot
-        ? Math.floor((new Date(shot.createdAt).getTime() - new Date(prevShot.createdAt).getTime()) / 86400000)
-        : null;
-      // פיזור על הגדרות זהות בשקית הזו, מנוטרל שיפוע ההזדקנות שלה.
-      // מחושב כאן ולא במנוע כי כאן יושבות השקיות — ואותו מספר מוצג
-      // גם כמדד החזרתיות במסך הבית.
-      const bagHistory = [...shots.filter((s) => s.bagId === selectedBag.id), shot];
-      const bagAgeNow = selectedBag.roastDate
-        ? Math.floor((new Date(shot.createdAt).getTime() - new Date(selectedBag.roastDate).getTime()) / 86400000)
-        : null;
-      const agingSlope = computeAgingSlope(bagHistory, [selectedBag], bagAgeNow);
-      const prepSpread = computeRepeatability(bagHistory, [selectedBag], agingSlope);
-
-      const roastAgeDays = selectedBag.roastDate
-        ? Math.floor((new Date(shot.createdAt).getTime() - new Date(selectedBag.roastDate).getTime()) / 86400000)
-        : null;
-      const newAdvice = aiRecommend({
-        lastShot: shot,
-        beanShots: beanHistory,
-        grinder: grinders.find((g) => g.id === gId),
-        grinderChanged,
-        agingGapDays,
-        roastAgeDays,
-        // אותו חלון יעד שההמלצה במסך הבית מציגה — כדי שהמוח לא יסתור אותה
-        targetWindow: computeTargetWindow({
-          roastLevel: selectedBean.roastLevel,
-          roastAgeDays,
-          beanShots: beanHistory,
-        }),
-        // עותק const: session הוא let שמתעדכן בהמשך, ו-TS לא מצמצם אותו בתוך callback
-        dialIn: openSession ? { session: openSession, sessionShots } : undefined,
-        prepSpread,
+      // אותה הרכבה בדיוק שמסך הבית והיומן מציגים, עם השוט שזה עתה נשמר
+      const next = nextShotRecommendation({
+        user, bean: selectedBean, bag: selectedBag, bags: allBags,
+        shots: [shot, ...shots], grinders, sessions: session ? [session] : [], grinderId: gId,
       });
-      // ההמלצה נשמרת עם השוט — תופיע גם ביומן לצד פרטי השוט
+      if (!next.advice) throw new Error('no advice for a saved shot');
+      const newAdvice = next.advice;
+      // ההמלצה נשמרת עם השוט כתיעוד של מה שנאמר עליו
       await shotRepo.put({ ...shot, aiAdvice: newAdvice });
       setAdvice(newAdvice);
-      // המסלול מציג את ההמלצה שניתנה על כל שוט — כולל זו שזה עתה חושבה
-      setDialInShots(sessionShots.map((s) => (s.id === shot.id ? { ...s, aiAdvice: newAdvice } : s)));
-
-      // מצב הכיול מתקדם יחד עם ההמלצה — מקור אחד, בלי עותק שני שיכול להיפרד
+      setDialInShots(next.sessionShots.map((s) => (s.id === shot.id ? { ...s, aiAdvice: newAdvice } : s)));
       if (session && newAdvice.dialIn) {
-        const d = newAdvice.dialIn;
-        session = {
-          ...session,
-          kind: d.kind,
-          phase: d.phase,
-          targetYieldGrams: d.targetYieldGrams,
-          lockedDoseGrams: d.lockedDoseGrams,
-          sweetSpotBestShotId: d.sweetSpotBestShotId,
-        };
+        session = { ...session, kind: newAdvice.dialIn.kind, phase: newAdvice.dialIn.phase };
         await dialInRepo.put(session);
-        setDialInSession(session);
       }
+      setDialInSession(session ?? null);
 
+      const beanAll = shots.filter((s) => s.beanId === selectedBean.id);
       // שיא אישי לפולים האלה? (יש לפחות שוט קודם אחד, והדירוג עוקף את כולם)
       const prevBest = beanAll.reduce((m, s) => Math.max(m, s.rating), 0);
       setBeanRecord(beanAll.length >= 1 && rating > prevBest ? { prevBest } : null);
 
       // רגעי delight — מדולגים כשהמשתמש ביקש הפחתת תנועה
       const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      setAnalyzed(beanHistory.length);
+      setAnalyzed(beanAll.length + 1);
       setThinking(!reduceMotion); // הבזק "חשיבה" קצר לפני חשיפת ההמלצה
       if (rating >= 9 && !reduceMotion) setCelebrate(true); // חגיגת שוט מושלם
 
@@ -545,19 +476,15 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   }
 
   // ---- סגירת הכיול: החלטה של המשתמש, לא של המנוע ----
-  // המתכון שנשמר הוא נקודת ה-Sweet Spot אם הציד רץ, אחרת השוט הטוב בסשן —
-  // ולא בהכרח השוט האחרון שהוזן.
   async function confirmDialIn() {
-    if (!dialInSession) return;
+    if (!dialInSession || !user || !selectedBean) return;
     const sessionShots = await shotRepo.forSession(dialInSession.id);
-    // המתכון הוא השוט הטוב ביותר שנמדד בסשן, בשוויון המאוחר יותר — אותה
-    // חוקיות בדיוק כמו במנוע. הסתמכות על sweetSpotBestShotId לבדו הייתה
-    // שומרת נקודה שננעלה לפני ששוט מאוחר יותר היכה אותה.
-    const chosen = analyzable(sessionShots).reduce<Shot | null>(
-      (b, s) => (b === null || s.rating > b.rating
-        || (s.rating === b.rating && s.createdAt > b.createdAt) ? s : b),
-      null,
-    );
+    const last = sessionShots[sessionShots.length - 1];
+    const grinder = grinders.find((g) => g.id === last?.grinderId);
+    const recipe = last && grinder
+      ? sessionRecipe({ shot: last, sessionShots, user, bean: selectedBean, grinder })
+      : null;
+    const chosen = shotToKeep(sessionShots, recipe);
     if (!chosen) return;
     // מתכון אחד לכל פולים — מסירים סימון קודם
     const prev = shots.filter((s) => s.beanId === chosen.beanId && s.favorite);
@@ -671,8 +598,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
             <div className="one-var-banner" style={{ marginBottom: 12 }} role="status">
               <b>שקית חדשה — נכנסים לכיול.</b>{' '}
               {pendingDialInKind === 'full'
-                ? 'פולים שעוד לא כוילו. שלב 1 — טחינה בלבד עד שנכנסים לחלון הזמן. שלב 2 — אתה טועם ומתייג. שלב 3 — כוונון עדין ב-Yield לפי הטעם. שלב 4 — ציד ה-Sweet Spot.'
-                : 'פולים מוכרים בשקית חדשה — בדיקה מחודשת. מתחילים מהמתכון השמור; רק תאריך הקלייה השתנה.'}
+                ? 'שלושה שלבים: טוחנים עד שהזמן בטווח, מכוונים לפי הטעם, ומאשרים אחרי שני שוטים טובים באותן הגדרות.'
+                : 'לפולים האלה יש מתכון מאושר. מתחילים מהטחינה ומהטמפרטורה שלו ובודקים שהשקית החדשה מתנהגת אותו דבר.'}
               <span className="muted small" style={{ display: 'block', marginTop: 4 }}>
                 השוט נשמר ביומן כרגיל. הכיול נפתח עם השוט הראשון ונסגר רק באישור שלך.
               </span>
@@ -1008,7 +935,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
           <div className="card accent">
             <h2>
               <BrainIcon size={20} />
-              {dialInSession ? ' כיול הפולים' : ' מוח ה-AI'}
+              {dialInSession ? ' כיול הפולים' : ' ההמלצה לשוט הבא'}
             </h2>
             {/* אזור חי לקורא מסך — קיים בשני מצבי ה-coach, הטקסט מוכרז כשמשתנה */}
             <p className="sr-only" role="status">מנתח את השוט…</p>
@@ -1031,7 +958,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
         <div className="card accent">
           <h2>
             <BrainIcon size={20} />
-            {advice.dialIn ? ' כיול הפולים — ההמלצה לשוט הבא' : ' מוח ה-AI — ההמלצה לשוט הבא'}
+            {advice.dialIn ? ' כיול הפולים — ההמלצה לשוט הבא' : ' ההמלצה לשוט הבא'}
           </h2>
           <p className="sr-only" role="status">
             הניתוח מוכן: {advice.changeKind === 'none' ? 'שמור על המתכון' : `השינוי הבא — ${advice.changeLabel}`}
@@ -1046,8 +973,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
                   {advice.dialIn.kind === 'recheck' ? ' · בדיקה חוזרת' : ''}
                 </span>
               </div>
-              <ol className="dial-in-track" aria-label={`שלב ${advice.dialIn.phaseStep} מתוך 4`}>
-                {[1, 2, 3, 4].map((n) => (
+              <ol className="dial-in-track" aria-label={`שלב ${advice.dialIn.phaseStep} מתוך 3`}>
+                {[1, 2, 3].map((n) => (
                   <li
                     key={n}
                     className={
@@ -1061,8 +988,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
               </ol>
               <DialInLadder shots={dialInShots} />
               <p className="muted small" style={{ margin: 0 }}>
-                המנה קפואה על {advice.dialIn.lockedDoseGrams} גרם לכל אורך הכיול — זו נקודת
-                הייחוס שכל שאר השינויים נמדדים מולה.
+                המנה נשארת {advice.dialIn.lockedDoseGrams} גרם לאורך הכיול, כדי שיהיה מול מה להשוות.
               </p>
             </div>
           )}
@@ -1082,42 +1008,20 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
               <WarnIcon size={18} /> <span>{multiVarWarning}</span>
             </div>
           )}
-          {advice.warnings.map((w, i) => (
-            <div key={i} className="one-var-banner" style={{ borderColor: 'var(--warn)', marginBottom: 10, display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-              <WarnIcon size={18} /> <span>{w}</span>
-            </div>
-          ))}
-          {advice.recipeNote && (
-            <div className="one-var-banner" style={{ marginBottom: 10 }}>{advice.recipeNote}</div>
-          )}
-
           <div className="coach-section">
-            <div className="coach-label">1 · סיכום השוט האחרון</div>
-            <p style={{ margin: '4px 0' }} className="muted small">{advice.lastShotSummary}</p>
-          </div>
-          <div className="coach-section">
-            <div className="coach-label">2 · אבחון</div>
             <p style={{ margin: '4px 0' }}>{advice.diagnosis}</p>
-          </div>
-          <div className="coach-section">
-            <div className="coach-label">3 · השינוי — אחד בלבד</div>
             <p style={{ margin: '4px 0', fontWeight: 600 }}>{advice.instruction}</p>
-          </div>
-          <div className="coach-section">
-            <div className="coach-label">4 · תוצאה צפויה</div>
             <p style={{ margin: '4px 0' }}>{advice.expectedResult}</p>
           </div>
+          {advice.stopOffer && selectedBean && selectedBag && (
+            <StopOffer
+              offer={advice.stopOffer} bean={selectedBean} bag={selectedBag}
+              fixedStop={user?.preferredStopGrams ?? DEFAULT_STOP_GRAMS}
+            />
+          )}
           <div className="coach-section">
-            <div className="coach-label">5 · רמת ביטחון: {advice.confidencePct}%</div>
-            <div className="conf-bar" dir="ltr" aria-hidden="true">
-              <div className="conf-bar-fill" style={{ transform: `scaleX(${(advice.confidencePct ?? 0) / 100})` }} />
-            </div>
-            {advice.confidenceReasons.map((r, i) => (
-              <p key={i} className="muted small" style={{ margin: '3px 0' }}>• {r}</p>
-            ))}
-          </div>
-          <div className="one-var-banner" style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-            <BulbIcon size={18} /> <span>{advice.reminder}</span>
+            <div className="coach-label">על מה זה מבוסס</div>
+            <AdviceBasis advice={advice} />
           </div>
 
           {/* סיום הכיול — רק בלחיצה שלך. המנוע ממליץ, לא סוגר. */}
@@ -1131,8 +1035,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
               </button>
               <p className="muted small" style={{ margin: '6px 0 0' }}>
                 {advice.dialIn.readyToConfirm
-                  ? 'יש בסשן שוט טוב מספיק. אישור ישמור אותו כמתכון של הפולים האלה ויסגור את הכיול.'
-                  : 'אפשר לסגור בכל רגע — הכיול נועד לך, לא להפך. השוט הטוב ביותר בסשן יישמר כמתכון.'}
+                  ? 'שני שוטים טובים באותן הגדרות. אישור ישמור אותן כמתכון של הפולים האלה ויסגור את הכיול.'
+                  : 'אפשר לסגור בכל רגע. עדיין אין שני שוטים טובים באותן הגדרות, ולכן יישמר השוט הטוב ביותר בכיול.'}
               </p>
               <button className="btn secondary block" style={{ marginTop: 8 }} onClick={stopDialIn}>
                 עצור את הכיול בלי לשמור מתכון
@@ -1144,7 +1048,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
               <CheckIcon size={18} />
               <span>
                 {dialInClosed === 'done'
-                  ? 'הכיול נסגר והמתכון נשמר. מכאן המוח חוזר למצב היומיומי על הפולים האלה.'
+                  ? 'הכיול נסגר והמתכון נשמר.'
                   : 'הכיול נעצר. השוטים נשמרו כרגיל, ולא נקבע מתכון.'}
               </span>
             </div>

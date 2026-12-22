@@ -165,12 +165,12 @@ export const dialInRepo = {
   async start(
     userId: string,
     bagId: string,
-    seed: Pick<DialInSession, 'kind' | 'targetYieldGrams' | 'lockedDoseGrams'>,
+    kind: DialInSession['kind'],
   ): Promise<DialInSession> {
     const session: DialInSession = {
       id: newId(), userId, bagId, status: 'active',
       startedAt: new Date().toISOString(), completedAt: null, bestShotId: null,
-      phase: 'window', sweetSpotBestShotId: null, ...seed,
+      phase: 'window', kind,
     };
     await db.dialInSessions.add(session);
     return session;

@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, isAbsolute, resolve } from 'node:path';
+import { dirname, join, parse, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { possibleCopies, readBackup, replay, replayReport } from './replay';
+import { assertOutsideRepo, possibleCopies, readBackup, replay, replayReport } from './replay';
 import { bag, bean, grinder, learned4, shot, user } from './testData';
 import type { Shot } from '../../domain/types';
 import { aiRecommend, type AiAdvice } from '../aiEngine';
@@ -131,7 +131,10 @@ describe('the old direction', () => {
   });
   it('records a crash of the old engine', () => {
     vi.mocked(aiRecommend).mockImplementationOnce(() => { throw new Error('boom'); });
-    expect(replay(journal([shot(1)])).rows[0].before).toBe('error');
+    expect(replay(journal([shot(1)])).rows[0]).toMatchObject({ before: 'error', error: 'boom' });
+    vi.mocked(aiRecommend).mockImplementationOnce(() => { throw 'plain'; });
+    expect(replay(journal([shot(1)])).rows[0].error).toBe('plain');
+    expect(replay(journal([shot(1)])).rows[0].error).toBeUndefined();
   });
   it('gives the old engine only the history of the bean on the grinder up to the shot', () => {
     const roasted = { ...bag, roastDate: '2025-12-25' };
@@ -159,6 +162,19 @@ describe('the old direction', () => {
     replay(journal(list, { bags: [{ ...bag, roastDate: '2025-12-25' }] }));
     expect(vi.mocked(aiRecommend).mock.lastCall![0].prepSpread)
       .toMatchObject({ shots: 6, stdevSec: 0, ageAdjusted: true });
+  });
+});
+
+describe('the prep spread of the old engine', () => {
+  it('uses every shot of the bag up to the judged one, on all grinders', () => {
+    vi.mocked(aiRecommend).mockClear();
+    const list = [1, 2, 3, 4, 5, 6].map((n) => shot(n, { grinderId: n % 2 ? 'g' : 'g2' }));
+    replay(journal(list, {
+      grinders: [grinder, { ...grinder, id: 'g2' }], bags: [{ ...bag, roastDate: '2025-12-25' }],
+    }));
+    const call = vi.mocked(aiRecommend).mock.calls.find(([p]) => p.lastShot.id === 's4')![0];
+    expect(call.beanShots.map((s) => s.id)).toEqual(['s2', 's4']);
+    expect(call.prepSpread).toMatchObject({ shots: 4 });
   });
 });
 
@@ -229,7 +245,7 @@ describe('the report', () => {
     expect(report).toContain('- Typical drip: none');
     expect(report).toContain('- Good shots (8+, no complaint): none');
     expect(report).toContain('- Other shots: none');
-    expect(report).toContain('- Prep spread: no group of 5');
+    expect(report).toContain('- Prep spread: no group of 6');
     expect(report).toContain('- Different direction: 0 of 0');
   });
   it('compares at 28 g when there are no beans', () => {
@@ -274,14 +290,104 @@ describe('the report', () => {
       shot(2, { tasteTags: ['sweet', 'sour'], yieldStopGrams: 28 }),
     ]));
     expect(report).toContain('- Different direction: 1 of 2');
+    expect(report).toContain('- Old engine errors: 0');
+    expect(report).toContain('| Date | Bean | Grinder | Grind | Temp | In | Stop | Final | Time | Comparable | Taste | Rating | Old | New | Reason | Confidence |');
+    expect(report).toContain('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
     expect(report.slice(report.indexOf('## Possible quick-repeat copies')).slice(0, 4))
-      .toEqual(['## Possible quick-repeat copies', '', '- 2026-01-03 08:00', '']);
-    expect(report).toContain('| 2026-01-02 08:00 | 16 | 28 | 31.5 | 29 | 29.4 | sweet+sour | 6 | no change | no change | good | high |');
-    expect(report).toContain('| 2026-01-03 08:00 | 16 | 28 | 31.5 | 29 | unmeasured | sweet+sour | 6 | finer | **no change** | good | high |');
+      .toEqual(['## Possible quick-repeat copies', '', '- 2026-01-03 10:00', '']);
+    expect(report).toContain('| 2026-01-02 10:00 | Test | Test | 15 | medium | 16 | 28 | 31.5 | 29 | 29.4 | sweet+sour | 6 | no change | no change | good | high |');
+    expect(report).toContain('| 2026-01-03 10:00 | Test | Test | 15 | medium | 16 | 28 | 31.5 | 29 | unmeasured | sweet+sour | 6 | finer | **no change** | good | high |');
   });
   it('dashes a missing stop weight and taste', () => {
     expect(replayReport(journal([shot(1, { yieldStopGrams: null })])))
-      .toContain('| 2026-01-02 08:00 | 16 | - | 31.5 | 29 | unmeasured | - | 6 |');
+      .toContain('| 2026-01-02 10:00 | Test | Test | 15 | medium | 16 | - | 31.5 | 29 | unmeasured | - | 6 |');
+  });
+});
+
+describe('the report, settings and suggestions', () => {
+  const lines = (j: Journal) => replayReport(j).split('\n');
+  const cells = (j: Journal) => lines(j).filter((l) => l.startsWith('| 2'))
+    .map((l) => l.slice(2, -2).split(' | '));
+  const suggest = (change: Change, next: Partial<Decision['next']> = {}) => {
+    vi.mocked(decide).mockReturnValueOnce({
+      change, next, reason: 'good', confidence: { level: 'high' }, basis: { comparable: { status: 'unmeasured' } },
+    } as Decision);
+    return cells(journal([shot(1, { grindSetting: 7.8 })]))[0][13].replaceAll('**', '');
+  };
+  it('shows the suggested value in the new column', () => {
+    const grind = { kind: 'grind', steps: 1, from: 7.8, to: 7.3 } as const;
+    expect(suggest({ ...grind, direction: 'finer' })).toBe('finer 7.8 > 7.3');
+    expect(suggest({ kind: 'temp', from: 'medium', to: 'high' })).toBe('hotter medium > high');
+    expect(suggest({ kind: 'offer-stop', from: 28, to: 30 })).toBe('more yield 28 > 30');
+    expect(suggest({ kind: 'go-back', toShotId: 's0' }, { grind: 8.3, temp: 'low' })).toBe('go back 8.3, low');
+    expect(suggest({ kind: 'keep' })).toBe('no change');
+    expect(suggest({ kind: 'repeat' })).toBe('no change');
+  });
+  it('names the bean and grinder of each shot, and keeps the table whole', () => {
+    const j = journal([shot(1, { grindSetting: 7.3, machineTemp: 'high' })], {
+      beans: [{ ...bean, name: 'Kenya | AA' }], grinders: [{ ...grinder, name: 'Niche\nZero' }],
+    });
+    expect(lines(j).find((l) => l.startsWith('| 2')))
+      .toContain('| Kenya \\| AA | Niche Zero | 7.3 | high | 16 |');
+  });
+  it('shows the message of the old engine and counts errors apart', () => {
+    vi.mocked(aiRecommend).mockImplementationOnce(() => { throw new Error('boom | bang'); });
+    const j = journal([shot(1, { tasteTags: ['sour'], brewTimeSec: 14 })]);
+    const report = replayReport(j);
+    expect(report).toContain('- Different direction: 0 of 0');
+    expect(report).toContain('- Old engine errors: 1');
+    expect(report).toContain('| error: boom \\| bang | finer');
+    expect(report).not.toContain('**');
+  });
+  it('writes times in Israel, summer and winter, past local midnight', () => {
+    const at = (createdAt: string) => cells(journal([shot(1, { createdAt })]))[0][0];
+    expect(at('2026-07-01T09:00:00.000Z')).toBe('2026-07-01 12:00');
+    expect(at('2026-01-15T09:00:00.000Z')).toBe('2026-01-15 11:00');
+    expect(at('2026-07-01T21:30:00.000Z')).toBe('2026-07-02 00:30');
+    expect(at('2026-01-15T22:05:00.000Z')).toBe('2026-01-16 00:05');
+  });
+  it('says none when there are no copies', () => {
+    const report = lines(journal([shot(1)]));
+    const at = report.indexOf('## Possible quick-repeat copies');
+    expect(report.slice(at, at + 4)).toEqual(['## Possible quick-repeat copies', '', 'none', '']);
+  });
+  it('leaves pressurized shots out of the time summaries', () => {
+    const p = { basketType: 'Pressurized', brewTimeSec: 12 };
+    const report = lines(journal([
+      shot(1, { rating: 9 }), shot(2), shot(3, { ...p, rating: 9 }), shot(4, p),
+    ]));
+    expect(report).toContain('- Good shots (8+, no complaint): 1 shots, median 29 s, 1 inside 27–32 s');
+    expect(report).toContain('- Other shots: 1 shots, median 29 s, 1 inside 27–32 s');
+  });
+  it('compares at the preferred stop even without beans', () => {
+    const report = lines(journal([shot(1, { rating: 9 })], {
+      beans: [], user: { ...user, preferredStopGrams: 35 },
+    }));
+    expect(report).toContain('- Good shots (8+, no complaint): 1 shots, median 34.8 s, 0 inside 27–32 s');
+  });
+});
+
+describe('the repository guard', () => {
+  const repo = resolve('made-up', 'Repo');
+  const refused = (file: string) => () => assertOutsideRepo(file, repo);
+  it('refuses a file inside the repository', () => {
+    for (const file of [
+      join(repo, 'b.json'), join(repo, 'a', 'b.json'), join(repo, '..b.json'), join(repo, '..a', 'b.json'), repo,
+    ]) expect(refused(file)).toThrow('Keep the backup outside the repository');
+  });
+  it('allows a file outside it', () => {
+    for (const file of [
+      resolve(repo, '..', 'b.json'), resolve(repo, '..'), resolve(repo, '..', 'Repo-backup', 'b.json'),
+    ]) expect(refused(file)).not.toThrow();
+  });
+  it('resolves relative paths', () => {
+    expect(() => assertOutsideRepo('b.json', '.')).toThrow();
+    expect(() => assertOutsideRepo('../b.json', '.')).not.toThrow();
+  });
+  it.runIf(process.platform === 'win32')('ignores letter case and allows another drive on Windows', () => {
+    expect(refused(join(repo, 'b.json').toUpperCase())).toThrow();
+    const other = parse(repo).root.startsWith('Q') ? 'R:\\' : 'Q:\\';
+    expect(refused(join(other, 'b.json'))).not.toThrow();
   });
 });
 
@@ -290,9 +396,6 @@ describe('the report', () => {
 const file = process.env.REPLAY_FILE;
 it.skipIf(!file)('replays a real backup', () => {
   const path = resolve(file!);
-  const fromRepo = relative(process.cwd(), path);
-  if (!fromRepo.startsWith('..') && !isAbsolute(fromRepo)) {
-    throw new Error('Keep the backup outside the repository');
-  }
+  assertOutsideRepo(path, process.cwd());
   writeFileSync(join(dirname(path), 'engine-replay.md'), replayReport(readBackup(readFileSync(path, 'utf8'))));
 });

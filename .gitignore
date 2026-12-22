@@ -4,3 +4,6 @@ dev-dist
 *.local
 .DS_Store
 .claude/settings.local.json
+# דוח ההשוואה והגיבוי הם אישיים, והמאגר ציבורי
+engine-replay.md
+barista-journal-backup-*.json

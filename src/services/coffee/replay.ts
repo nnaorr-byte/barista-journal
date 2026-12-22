@@ -1,3 +1,4 @@
+import { isAbsolute, relative, sep } from 'node:path';
 import type { Bag, Bean, Grinder, Shot, UserProfile } from '../../domain/types';
 import { computeAgingSlope, computeRepeatability, roastAgeDays } from '../aging';
 import { aiRecommend } from '../aiEngine';
@@ -6,8 +7,8 @@ import { computeTargetWindow } from '../targetWindow';
 import { prepSpread } from './consistency';
 import { decide, type Change, type Decision } from './decide';
 import { learnGrinderResponse } from './grinderResponse';
-import { comparableTime, measuredStop, median, round1, shotMetrics } from './measurements';
-import { DEFAULT_TIME_MAX_SEC, DEFAULT_TIME_MIN_SEC, targetFor } from './target';
+import { comparableTime, isPressurized, measuredStop, median, round1, shotMetrics } from './measurements';
+import { DEFAULT_STOP_GRAMS, DEFAULT_TIME_MAX_SEC, DEFAULT_TIME_MIN_SEC } from './target';
 import { isGoodShot } from './taste';
 
 // כלי פיתוח: מריץ את שני המנועים על יומן מיוצא. לא מיובא מהאפליקציה.
@@ -18,6 +19,15 @@ export interface Journal {
   bags: Bag[];
   grinders: Grinder[];
   shots: Shot[];
+}
+
+// הגיבוי אישי והמאגר ציבורי, ולכן קובץ בתוך המאגר נדחה.
+// '..' לבד או לפני מפריד הוא יציאה החוצה; שם קובץ שמתחיל בשתי נקודות אינו.
+export function assertOutsideRepo(file: string, repo: string): void {
+  const inner = relative(repo, file);
+  if (inner !== '..' && !inner.startsWith(`..${sep}`) && !isAbsolute(inner)) {
+    throw new Error('Keep the backup outside the repository');
+  }
 }
 
 export function readBackup(json: string): Journal {
@@ -47,12 +57,13 @@ function newDirection(c: Change): Direction | 'go back' {
   }
 }
 
-function oldDirection(shot: Shot, j: Journal): Direction | 'error' {
+function oldDirection(shot: Shot, j: Journal): { before: Direction | 'error'; error?: string } {
   const bag = j.bags.find((b) => b.id === shot.bagId);
   const bean = j.beans.find((b) => b.id === shot.beanId);
   const history = j.shots.filter((s) => s.createdAt <= shot.createdAt
     && s.beanId === shot.beanId && s.grinderId === shot.grinderId);
-  const inBag = history.filter((s) => s.bagId === shot.bagId);
+  // כמו באפליקציה: כל שוטי השקית עד השוט הנשפט, מכל המטחנות
+  const inBag = j.shots.filter((s) => s.bagId === shot.bagId && s.createdAt <= shot.createdAt);
   const age = roastAgeDays(shot, bag);
   try {
     const t = aiRecommend({
@@ -66,17 +77,17 @@ function oldDirection(shot: Shot, j: Journal): Direction | 'error' {
       prepSpread: bag ? computeRepeatability(inBag, [bag], computeAgingSlope(inBag, [bag])) : null,
     }).targets;
     if (Math.abs(t.grindSetting - shot.grindSetting) > 0.01) {
-      return t.grindSetting < shot.grindSetting ? 'finer' : 'coarser';
+      return { before: t.grindSetting < shot.grindSetting ? 'finer' : 'coarser' };
     }
     if (t.machineTemp && t.machineTemp !== shot.machineTemp) {
-      return t.machineTemp === 'high' || shot.machineTemp === 'low' ? 'hotter' : 'cooler';
+      return { before: t.machineTemp === 'high' || shot.machineTemp === 'low' ? 'hotter' : 'cooler' };
     }
     if (Math.abs(t.yieldGrams - shot.yieldGrams) >= 0.5) {
-      return t.yieldGrams > shot.yieldGrams ? 'more yield' : 'less yield';
+      return { before: t.yieldGrams > shot.yieldGrams ? 'more yield' : 'less yield' };
     }
-    return 'no change';
-  } catch {
-    return 'error';
+    return { before: 'no change' };
+  } catch (e) {
+    return { before: 'error', error: e instanceof Error ? e.message : String(e) };
   }
 }
 
@@ -84,6 +95,7 @@ export interface ReplayRow {
   shot: Shot;
   decision: Decision;
   before: Direction | 'error';
+  error?: string; // ההודעה של המנוע הישן כשנפל
   after: Direction | 'go back';
 }
 
@@ -99,7 +111,7 @@ export function replay(j: Journal): { rows: ReplayRow[]; skipped: number } {
       continue;
     }
     const decision = decide({ shot, shots: j.shots, user: j.user, bean, bag, bags: j.bags, grinder });
-    rows.push({ shot, decision, before: oldDirection(shot, j), after: newDirection(decision.change) });
+    rows.push({ shot, decision, ...oldDirection(shot, j), after: newDirection(decision.change) });
   }
   return { rows, skipped };
 }
@@ -112,17 +124,35 @@ export function possibleCopies(shots: Shot[]): Shot[] {
   return shots.filter((s, i) => i > 0 && key(s) === key(shots[i - 1]));
 }
 
+// הכיוון ולצדו הערך המוצע
+function suggestion({ decision: d, after }: ReplayRow): string {
+  const c = d.change;
+  if (c.kind === 'grind' || c.kind === 'temp' || c.kind === 'offer-stop') return `${after} ${c.from} > ${c.to}`;
+  if (c.kind === 'go-back') return `${after} ${d.next.grind}, ${d.next.temp}`;
+  return after;
+}
+
+const ISRAEL_TIME = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+// קו אנכי או ירידת שורה בתוך תא שוברים את הטבלה
+const cell = (x: string | number) => String(x).replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
+
 export function replayReport(j: Journal): string {
   const { rows, skipped } = replay(j);
-  const refStop = j.beans.length ? targetFor(j.user, j.beans[0], null).refStop : 28;
+  const refStop = j.user.preferredStopGrams ?? DEFAULT_STOP_GRAMS;
   const usable = j.shots.filter(isAnalyzable);
   const measured = usable.filter((s) => measuredStop(s) !== null);
   const secs = (list: Shot[]) => list.flatMap((s) => {
     const c = comparableTime(s, refStop);
     return c.status === 'ok' ? [c.sec] : [];
   });
-  const good = secs(usable.filter(isGoodShot));
-  const other = secs(usable.filter((s) => !isGoodShot(s)));
+  // בסלסלה מלחיצה הזמן לא אומר כלום על הזרימה
+  const timed = usable.filter((s) => !isPressurized(s.basketType));
+  const good = secs(timed.filter(isGoodShot));
+  const other = secs(timed.filter((s) => !isGoodShot(s)));
   const lo = j.user.preferredTimeMinSec ?? DEFAULT_TIME_MIN_SEC;
   const hi = j.user.preferredTimeMaxSec ?? DEFAULT_TIME_MAX_SEC;
   const summary = (xs: number[]) => (xs.length === 0 ? 'none'
@@ -132,8 +162,10 @@ export function replayReport(j: Journal): string {
     const p = prepSpread(s, usable, j.bags.find((b) => b.id === s.bagId));
     return p ? [p.sdSec] : [];
   });
-  const differ = rows.filter((r) => r.before !== r.after);
-  const when = (s: Shot) => s.createdAt.slice(0, 16).replace('T', ' ');
+  const errors = rows.filter((r) => r.before === 'error').length;
+  const differs = (r: ReplayRow) => r.before !== 'error' && r.before !== r.after;
+  const copies = possibleCopies(j.shots);
+  const when = (s: Shot) => ISRAEL_TIME.format(new Date(s.createdAt));
 
   return [
     '# Engine replay',
@@ -147,24 +179,32 @@ export function replayReport(j: Journal): string {
       const r = learnGrinderResponse(j.shots, g, j.bags, refStop);
       return `- Grinder "${g.name}": ${r ? `${round1(r.secPerStep)} s per step, ${r.shots} shots` : 'not learned'}`;
     }),
-    `- Prep spread: ${spreads.length ? `${round1(Math.min(...spreads))}–${round1(Math.max(...spreads))} s SD` : 'no group of 5'}`,
-    `- Different direction: ${differ.length} of ${rows.length}`,
+    `- Prep spread: ${spreads.length ? `${round1(Math.min(...spreads))}–${round1(Math.max(...spreads))} s SD` : 'no group of 6'}`,
+    `- Different direction: ${rows.filter(differs).length} of ${rows.length - errors}`,
+    `- Old engine errors: ${errors}`,
     '',
     '## Possible quick-repeat copies',
     '',
-    ...(possibleCopies(j.shots).map((s) => `- ${when(s)}`)),
+    ...(copies.length ? copies.map((s) => `- ${when(s)}`) : ['none']),
     '',
     '## Every shot',
     '',
-    '| Date | In | Stop | Final | Time | Comparable | Taste | Rating | Old | New | Reason | Confidence |',
-    '|---|---|---|---|---|---|---|---|---|---|---|---|',
-    ...rows.map(({ shot: s, decision: d, before, after }) => {
+    '| Date | Bean | Grinder | Grind | Temp | In | Stop | Final | Time | Comparable | Taste | Rating | Old | New | Reason | Confidence |',
+    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+    ...rows.map((r) => {
+      const { shot: s, decision: d } = r;
       const c = d.basis.comparable;
       return `| ${[
-        when(s), s.doseGrams, measuredStop(s) ?? '-', s.yieldGrams, s.brewTimeSec,
+        when(s),
+        j.beans.find((b) => b.id === s.beanId)!.name,
+        j.grinders.find((g) => g.id === s.grinderId)!.name,
+        s.grindSetting, s.machineTemp,
+        s.doseGrams, measuredStop(s) ?? '-', s.yieldGrams, s.brewTimeSec,
         c.status === 'ok' ? round1(c.sec) : c.status, s.tasteTags.join('+') || '-', s.rating,
-        before, before === after ? after : `**${after}**`, d.reason, d.confidence.level,
-      ].join(' | ')} |`;
+        r.error === undefined ? r.before : `error: ${r.error}`,
+        differs(r) ? `**${suggestion(r)}**` : suggestion(r),
+        d.reason, d.confidence.level,
+      ].map(cell).join(' | ')} |`;
     }),
     '',
   ].join('\n');

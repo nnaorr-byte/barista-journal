@@ -54,6 +54,10 @@ export const ROAST_LEVELS: { value: RoastLevel; label: string }[] = [
   { value: 'dark', label: 'כהה' },
 ];
 
+export function roastLabel(level: RoastLevel): string {
+  return ROAST_LEVELS.find((r) => r.value === level)?.label ?? level;
+}
+
 // המנוע החדש נותן שלוש רמות, המלצות ישנות נשמרו עם אחוז
 export function confidenceText(a: Pick<AiAdvice, 'confidenceLevel' | 'confidencePct'>): string {
   switch (a.confidenceLevel) {

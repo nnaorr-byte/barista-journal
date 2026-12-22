@@ -1,4 +1,7 @@
-import type { Bag, Bean, RoastLevel, Shot, TasteTag } from '../domain/types';
+import type { Bag, Bean, Grinder, RoastLevel, Shot, TasteTag } from '../domain/types';
+import { STOP_TOLERANCE } from './coffee/consistency';
+import { sameNumbering } from './coffee/grinderResponse';
+import { measuredStop } from './coffee/measurements';
 import { analyzable } from './shotFilter';
 
 // ============================================================
@@ -11,32 +14,32 @@ import { analyzable } from './shotFilter';
 // "מה עבד" נמדד מהפרמטרים בפועל ולא מההמלצה השמורה, כדי שגם שוטים
 // ישנים (לפני שהמוח נוסף) ייכנסו לניתוח.
 
-export type ProblemKind = 'sour' | 'bitter' | 'dry' | 'watery' | 'channeling';
+export type ProblemKind = 'sour' | 'bitter' | 'dry' | 'watery' | 'strong' | 'channeling';
 
 const PROBLEM_LABELS: Record<ProblemKind, string> = {
   sour: 'חמיצות',
   bitter: 'מרירות',
   dry: 'יובש / עפיצות',
-  watery: 'טעם מימי',
+  watery: 'טעם דליל',
+  strong: 'טעם חזק מדי',
   channeling: 'תיעול (חמוץ ומר יחד)',
 };
 
 // סוג השינוי שבוצע בין שוט לשוט — נגזר מהפרמטרים עצמם
-export type FixKind = 'grind' | 'yield' | 'dose' | 'temp' | 'multi' | 'none';
+export type FixKind = 'grind' | 'stop' | 'dose' | 'temp' | 'multi' | 'none';
 
 const FIX_LABELS: Record<FixKind, string> = {
   grind: 'שינוי דרגת טחינה',
-  yield: 'שינוי Yield',
+  stop: 'שינוי משקל העצירה',
   dose: 'שינוי מנה (Dose)',
   temp: 'שינוי טמפרטורה',
   multi: 'כמה שינויים יחד',
   none: 'חזרה על אותם פרמטרים',
 };
 
-// ספי זיהוי שינוי — זהים לאלה שבמוח (aiEngine/adviceAudit) כדי שלא
-// ייווצרו שתי הגדרות שונות ל"מה נחשב שינוי".
+// ספי זיהוי שינוי
 const GRIND_EPS = 0.01;
-const YIELD_EPS = 1.5;
+const FINAL_EPS = 1.5; // רק בשוטים ישנים שהעצירה שלהם לא נמדדה
 const DOSE_EPS = 0.4;
 
 export interface ProblemContext {
@@ -87,14 +90,21 @@ function hasProblem(s: Shot, kind: ProblemKind): boolean {
   if (kind === 'channeling') return tags.has('sour') && tags.has('bitter');
   // חמוץ+מר יחד מסווג כתיעול ולא כחמיצות/מרירות נפרדות — כמו במוח
   if (tags.has('sour') && tags.has('bitter')) return false;
-  return tags.has(kind as TasteTag);
+  // העוצמה נרשמת היום בשאלה נפרדת. "מימי" הוא התגית הישנה שלה
+  if (kind === 'strong') return s.strength === 'strong';
+  if (kind === 'watery') return s.strength ? s.strength === 'thin' : tags.has('watery');
+  return tags.has(kind);
 }
 
 // מה שונה בין שני שוטים עוקבים
 export function detectFix(prev: Shot, next: Shot): FixKind {
   const changed: FixKind[] = [];
   if (Math.abs(next.grindSetting - prev.grindSetting) > GRIND_EPS) changed.push('grind');
-  if (Math.abs(next.yieldGrams - prev.yieldGrams) >= YIELD_EPS) changed.push('yield');
+  const [from, to] = [measuredStop(prev), measuredStop(next)];
+  const stopChanged = from !== null && to !== null
+    ? Math.abs(to - from) > STOP_TOLERANCE
+    : Math.abs(next.yieldGrams - prev.yieldGrams) >= FINAL_EPS;
+  if (stopChanged) changed.push('stop');
   if (Math.abs(next.doseGrams - prev.doseGrams) >= DOSE_EPS) changed.push('dose');
   if (next.machineTemp !== prev.machineTemp) changed.push('temp');
   if (changed.length === 0) return 'none';
@@ -111,12 +121,14 @@ export function analyzeRecurringProblems(params: {
   shots: Shot[];
   beans: Bean[];
   bags: Bag[];
+  grinders: Grinder[];
 }): RecurringProblem[] {
   const rated = analyzable(params.shots).filter((s) => s.rating > 0);
   if (rated.length < MIN_SHOTS) return [];
 
   const beanMap = new Map(params.beans.map((b) => [b.id, b]));
   const bagMap = new Map(params.bags.map((b) => [b.id, b]));
+  const grinderMap = new Map(params.grinders.map((g) => [g.id, g]));
 
   const roastAgeAt = (s: Shot): number | null => {
     const roastDate = bagMap.get(s.bagId)?.roastDate;
@@ -130,7 +142,9 @@ export function analyzeRecurringProblems(params: {
   // רצפים לפי פולים+מטחנה, מהישן לחדש — כדי למצוא "השוט הבא" האמיתי
   const chains = new Map<string, Shot[]>();
   for (const s of rated) {
-    const k = `${s.beanId}|${s.grinderId}`;
+    const grinder = grinderMap.get(s.grinderId);
+    // החלפת המספור בחוגה פותחת רצף חדש: הקפיצה במספר היא לא שינוי טחינה
+    const k = `${s.beanId}|${s.grinderId}|${!grinder || sameNumbering(grinder, s.createdAt)}`;
     if (!chains.has(k)) chains.set(k, []);
     chains.get(k)!.push(s);
   }
@@ -152,7 +166,7 @@ export function analyzeRecurringProblems(params: {
     bumpBase(roastAgeBucket(roastAgeAt(s)));
   }
 
-  const kinds: ProblemKind[] = ['sour', 'bitter', 'dry', 'watery', 'channeling'];
+  const kinds: ProblemKind[] = ['sour', 'bitter', 'dry', 'watery', 'strong', 'channeling'];
   const out: RecurringProblem[] = [];
 
   for (const kind of kinds) {

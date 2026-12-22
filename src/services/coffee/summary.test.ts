@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { comparableSec, latestPrepSpread } from './summary';
-import { bag, grinder, shot } from './testData';
+import { averageFlow, bagAgingSlope, comparableSec, latestPrepSpread, timeBands } from './summary';
+import { bag, grinder, shot, user } from './testData';
 
 describe('latestPrepSpread', () => {
   const six = [28, 30, 28, 30, 28, 30].map((brewTimeSec, i) => shot(i + 1, { brewTimeSec }));
@@ -36,5 +36,45 @@ describe('comparableSec', () => {
     expect(comparableSec(shot(1, { yieldStopGrams: null }), 28)).toBeNull();
     expect(comparableSec(shot(1, { yieldStopGrams: 15 }), 28)).toBeNull();
     expect(comparableSec(shot(1, { basketType: 'Pressurized (מקורית)' }), 28)).toBeNull();
+  });
+});
+
+describe('timeBands', () => {
+  it('puts every time in exactly one band, around the range of the user', () => {
+    const bands = timeBands(user);
+    expect(bands.map((b) => b.label)).toEqual(['מתחת ל-22', '22–27', '27–32', '32–37', 'מעל 37']);
+    for (const sec of [10, 22, 26.9, 27, 32, 32.1, 37, 50]) {
+      expect(bands.filter((b) => b.test(sec))).toHaveLength(1);
+    }
+    expect(timeBands({ ...user, preferredTimeMinSec: 25, preferredTimeMaxSec: 30 })[2].label).toBe('25–30');
+  });
+});
+
+describe('averageFlow', () => {
+  it('uses the stop weight and counts what is missing', () => {
+    const result = averageFlow([
+      shot(1, { yieldStopGrams: 28, brewTimeSec: 28 }), shot(2, { yieldStopGrams: 28, brewTimeSec: 14 }),
+      shot(3, { yieldStopGrams: null }),
+    ]);
+    expect(result).toEqual({ flow: 1.5, missing: 1 });
+    expect(averageFlow([])).toEqual({ flow: null, missing: 0 });
+  });
+});
+
+describe('bagAgingSlope', () => {
+  const roasted = { ...bag, roastDate: '2025-12-25' };
+  it('does not take a later stop for ageing beans', () => {
+    // בכל יום עוד גרם, באותה זרימה בדיוק: הזמן עולה, הפולים לא השתנו
+    const shots = [0, 1, 2, 3, 4, 5].map((i) => shot(i + 1, {
+      yieldStopGrams: 28 + i, yieldGrams: 32 + i, brewTimeSec: 6 + (28 + i) * 0.82,
+    }));
+    const slope = bagAgingSlope(shots, roasted, [grinder], 28, null);
+    expect(slope).toMatchObject({ measured: true, meaningful: false });
+    expect(slope?.secPerDay).toBeCloseTo(0);
+  });
+  it('measures a real drift', () => {
+    const shots = [32, 31, 30, 29, 28, 27].map((brewTimeSec, i) => shot(i + 1, { brewTimeSec }));
+    expect(bagAgingSlope(shots, roasted, [grinder], 28, null)?.secPerDay).toBeCloseTo(-1);
+    expect(bagAgingSlope([], roasted, [grinder], 28, null)).toBeNull();
   });
 });

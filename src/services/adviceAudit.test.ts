@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AiAdvice, Shot } from '../domain/types';
-import { adviceOutcomeForShot, auditAllAdvice, isAdviceFollowed } from './adviceAudit';
+import { adviceOutcomeForShot, auditAllAdvice, isAdviceFollowed, summarizeAudit } from './adviceAudit';
 import { grinder, shot } from './coffee/testData';
 
 const scale = { min: grinder.scaleMin, max: grinder.scaleMax, step: grinder.scaleStep };
@@ -92,5 +92,16 @@ describe('auditAllAdvice', () => {
     const shots = pair(finer);
     expect(adviceOutcomeForShot(shots[1], shots, grinder)).toEqual(auditAllAdvice(shots, [grinder])[0]);
     expect(adviceOutcomeForShot(shots[0], shots, grinder)).toBeNull();
+  });
+});
+
+describe('summarizeAudit', () => {
+  it('counts real changes apart from "keep"', () => {
+    const [change] = auditAllAdvice([
+      shot(1, { aiAdvice: advice('grind', targets({ grindSetting: 14 })) }), shot(2, { grindSetting: 14, rating: 8 }),
+    ], [grinder]);
+    expect(summarizeAudit([
+      change, { ...change, improved: false }, { ...change, followed: false }, { ...change, changeKind: 'none' },
+    ])).toEqual({ followed: 2, improved: 1, notFollowed: 1, kept: 1 });
   });
 });

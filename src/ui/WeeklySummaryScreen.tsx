@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { weeklySummary, weeksBackWithData, TARGET_RATING } from '../services/stats';
-import { makePersonalWindowResolver } from '../services/targetWindow';
+import { makeInRange } from '../services/coffee/context';
 import { shotRatio } from '../domain/types';
 import { CountUp, ScreenSkeleton, StatTile } from './components';
 import { formatDateTime, ratingClass, shotWeights } from './labels';
@@ -29,22 +29,23 @@ function weekLabel(start: Date, end: Date): string {
 
 export function WeeklySummaryScreen() {
   const data = useLiveQuery(async () => {
-    const [shots, beans, bags] = await Promise.all([
+    const [shots, beans, grinders, users] = await Promise.all([
       db.shots.orderBy('createdAt').toArray(),
       db.beans.toArray(),
-      db.bags.toArray(),
+      db.grinders.toArray(),
+      db.users.toArray(),
     ]);
-    return { shots, beans, bags };
+    return { shots, beans, grinders, user: users[0] };
   });
   const [offset, setOffset] = useState(0);
 
   if (!data) return <ScreenSkeleton cards={2} tiles={4} />;
-  const { shots, beans, bags } = data;
+  const { shots, beans, grinders, user } = data;
   const beanMap = new Map(beans.map((b) => [b.id, b]));
 
   const maxBack = weeksBackWithData(shots);
-  // חלון היעד לכל שוט לפי הפולים והקלייה שלו — לא קבוע גלובלי
-  const wk = weeklySummary(shots, offset, makePersonalWindowResolver(beans, bags, shots));
+  const wk = weeklySummary(shots, offset, makeInRange(user, beans, grinders, shots));
+  const unmeasured = wk.count - wk.measurable;
   const diff = wk.avgRating !== null && wk.prevAvg !== null
     ? Math.round((wk.avgRating - wk.prevAvg) * 10) / 10
     : null;
@@ -77,9 +78,7 @@ export function WeeklySummaryScreen() {
           ? 'העקביות שלך בעלייה — ממשיכים באותה הכנה.'
           : pulseDiff !== null && pulseDiff <= -10
             ? 'ירידה בעקביות — שווה לחזור להכנה מוקפדת (WDT, טמפינג ישר) לפני ניסויים.'
-            // 22–32 היה קבוע גלובלי שבוטל כשחלון היעד עבר ל-targetWindow.ts.
-            // הטקסט נשאר מאחור והבטיח טווח שלא קיים באפליקציה.
-            : 'כל שוט שנוחת בחלון של אותם פולים עם דירוג 8+ מטפס את המספר הזה.';
+            : 'כל שוט בטווח שלך עם דירוג 8+ מעלה את המספר הזה.';
 
   const ringValue = wk.avgRating ?? 0;
   const dash = (ringValue / 10) * RING_C;
@@ -150,7 +149,7 @@ export function WeeklySummaryScreen() {
               <StatTile value={<CountUp value={wk.daysWithCoffee} />} label="ימים עם קפה" />
               <StatTile
                 value={wk.inTargetPct !== null ? <CountUp value={wk.inTargetPct} suffix="%" /> : '—'}
-                label="בחלון היעד"
+                label="בטווח היעד"
               />
             </div>
           </>
@@ -162,10 +161,9 @@ export function WeeklySummaryScreen() {
         <div className="card">
           <h2><TargetIcon size={20} /> הדופק שלך</h2>
           <p className="small" style={{ margin: '2px 0 8px' }}>
-            <b>{wk.inTargetPct}%</b> מהשוטים השבוע נחתו בחלון היעד
-            {' '}({wk.inTargetCount} מתוך {wk.count}) — כלומר זמן חליטה בחלון שלך לאותם פולים
-            {' '}(הזמן שבו יצאו לך השוטים הטובים; בלי היסטוריה — לפי רמת הקלייה)
-            {' '}<b>וגם</b> דירוג {TARGET_RATING}+.
+            <b>{wk.inTargetPct}%</b> מהשוטים השבוע היו בטווח היעד
+            {' '}({wk.inTargetCount} מתוך {wk.measurable}): הזמן בטווח שלך <b>וגם</b> דירוג {TARGET_RATING}+.
+            {unmeasured > 0 && ` ${unmeasured} שוטים לא נספרו, כי אין איך להשוות את הזמן שלהם.`}
             {pulseDiff !== null && pulseDiff !== 0 && (
               <b style={{ color: pulseDiff > 0 ? 'var(--good)' : 'var(--warn)' }}>
                 {' '}{pulseDiff > 0 ? '‎↑' : '‎↓'}{Math.abs(pulseDiff)} נק' מול שבוע שעבר.

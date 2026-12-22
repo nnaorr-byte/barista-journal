@@ -136,6 +136,25 @@ export function auditAllAdvice(shots: Shot[], grinders: Grinder[]): AdviceOutcom
   return [...groups.values()].flatMap((g) => auditAdviceHistory(g, byId.get(g[0].grinderId)));
 }
 
+export interface AuditSummary {
+  followed: number; // שינויים שיושמו
+  improved: number; // מתוכם, כמה העלו את הדירוג
+  notFollowed: number;
+  kept: number; // "שמור על המתכון" שנשמר
+}
+
+// רק שינוי ממשי מעיד על איכות ההמלצות. "אל תשנה דבר" קל לקיים, ולכן נספר בנפרד
+export function summarizeAudit(outcomes: AdviceOutcome[]): AuditSummary {
+  const changes = outcomes.filter((o) => o.changeKind !== 'none');
+  const followed = changes.filter((o) => o.followed);
+  return {
+    followed: followed.length,
+    improved: followed.filter((o) => o.improved).length,
+    notFollowed: changes.length - followed.length,
+    kept: outcomes.filter((o) => o.changeKind === 'none' && o.followed).length,
+  };
+}
+
 // התוצאה עבור שוט בודד ביומן: מה קרה להמלצה שניתנה עליו
 export function adviceOutcomeForShot(shot: Shot, allShots: Shot[], grinder?: Grinder): AdviceOutcome | null {
   if (!shot.aiAdvice || !isAnalyzable(shot)) return null;

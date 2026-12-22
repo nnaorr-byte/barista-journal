@@ -2,13 +2,17 @@ import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import {
-  shotRatio, shotFlowRate,
-  type Bag, type Bean, type DialInSession, type Grinder, type Shot,
+  shotRatio,
+  type Bag, type Bean, type DialInSession, type Grinder, type Shot, type UserProfile,
 } from '../domain/types';
 import { BarChart, LineChart, ScatterChart, Histogram, type Point, type ScatterPoint } from './charts';
 import { CountUp, Field, StatTile, EmptyState, ScreenSkeleton } from './components';
 import { computeWinningWindow, shotAgeRatings } from '../services/freshness';
-import { auditAllAdvice } from '../services/adviceAudit';
+import { auditAllAdvice, summarizeAudit } from '../services/adviceAudit';
+import { ENGINE_VERSION } from '../services/coffee/decide';
+import { sameNumbering } from '../services/coffee/grinderResponse';
+import { averageFlow, comparableSec, latestPrepSpread, timeBands } from '../services/coffee/summary';
+import { DEFAULT_STOP_GRAMS, DEFAULT_TIME_MAX_SEC, DEFAULT_TIME_MIN_SEC } from '../services/coffee/target';
 import { analyzeRecurringProblems } from '../services/recurringProblems';
 import { analyzable } from '../services/shotFilter';
 import { formatDateTime, shotWeights } from './labels';
@@ -52,49 +56,28 @@ function mean(xs: number[]): number {
   return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
 }
 
-function stddev(xs: number[]): number {
-  if (xs.length < 2) return 0;
-  const m = mean(xs);
-  return Math.sqrt(mean(xs.map((x) => (x - m) ** 2)));
-}
-
-// ציון עקביות 0–100: כמה צמודים השוטים זה לזה בזמן חליטה וביחס.
-// CV (סטיית תקן יחסית) של 5% ≈ ציון 85, של 20% ≈ ציון 40.
-function consistencyScore(shots: Shot[]): number | null {
-  const valid = shots.filter((s) => s.brewTimeSec > 0 && s.doseGrams > 0);
-  if (valid.length < 4) return null;
-  const times = valid.map((s) => s.brewTimeSec);
-  const ratios = valid.map((s) => shotRatio(s));
-  const cvTime = stddev(times) / mean(times);
-  const cvRatio = stddev(ratios) / mean(ratios);
-  const score = 100 - ((cvTime + cvRatio) / 2) * 300;
-  return Math.max(0, Math.min(100, Math.round(score)));
-}
-
 interface Insight {
   icon: string;
   text: string;
 }
 
 // ===== מפת חום: טחינה × זמן — "האזור החם" שלך =====
-const TIME_BUCKETS = [
-  { label: '<22', test: (t: number) => t < 22 },
-  { label: '22–25', test: (t: number) => t >= 22 && t < 25 },
-  { label: '25–28', test: (t: number) => t >= 25 && t < 28 },
-  { label: '28–32', test: (t: number) => t >= 28 && t <= 32 },
-  { label: '32+', test: (t: number) => t > 32 },
-];
-
-function GrindTimeHeatmap({ shots }: { shots: Shot[] }) {
-  const withGrind = shots.filter((s) => s.grindSetting > 0 && s.brewTimeSec > 0);
+// shots: ממטחנה אחת ומספור אחד. הזמן מתוקן לנקודת הייחוס של המשתמש
+function GrindTimeHeatmap({ shots, user }: { shots: Shot[]; user: UserProfile | undefined }) {
+  const refStop = user?.preferredStopGrams ?? DEFAULT_STOP_GRAMS;
+  const bands = timeBands(user);
+  const withGrind = shots.flatMap((s) => {
+    const sec = comparableSec(s, refStop);
+    return s.grindSetting > 0 && sec !== null ? [{ grindSetting: s.grindSetting, rating: s.rating, sec }] : [];
+  });
   if (withGrind.length < 4) return null;
 
   const grindValues = [...new Set(withGrind.map((s) => s.grindSetting))].sort((a, b) => b - a);
   if (grindValues.length < 2) return null;
 
   const cells = grindValues.map((g) =>
-    TIME_BUCKETS.map((b) => {
-      const inCell = withGrind.filter((s) => s.grindSetting === g && b.test(s.brewTimeSec));
+    bands.map((b) => {
+      const inCell = withGrind.filter((s) => s.grindSetting === g && b.test(s.sec));
       return inCell.length
         ? { avg: mean(inCell.map((s) => s.rating)), count: inCell.length }
         : null;
@@ -105,14 +88,14 @@ function GrindTimeHeatmap({ shots }: { shots: Shot[] }) {
     <div className="card">
       <h2><FlameIcon size={20} /> מפת חום: טחינה × זמן</h2>
       <p className="muted small" style={{ marginTop: 0 }}>
-        כל תא = דירוג ממוצע. כהה יותר = טעים יותר. חפש את "האזור החם" שלך.
+        כל תא = דירוג ממוצע. כהה יותר = טעים יותר. הזמן בשניות, מתוקן לעצירה ב-{refStop} גרם.
       </p>
       <div style={{ overflowX: 'auto' }}>
         <table className="data" style={{ minWidth: 320 }}>
           <thead>
             <tr>
               <th>טחינה \ זמן</th>
-              {TIME_BUCKETS.map((b) => <th key={b.label} style={{ textAlign: 'center' }}>{b.label}s</th>)}
+              {bands.map((b) => <th key={b.label} style={{ textAlign: 'center' }}>{b.label}</th>)}
             </tr>
           </thead>
           <tbody>
@@ -433,29 +416,25 @@ function CoffeeWrapped({ shots, beans, onBack }: { shots: Shot[]; beans: Bean[];
   );
 }
 
-function buildInsights(shots: Shot[]): Insight[] {
+function buildInsights(shots: Shot[], user: UserProfile | undefined): Insight[] {
   const insights: Insight[] = [];
-  const rated = shots.filter((s) => s.brewTimeSec > 0);
+  const refStop = user?.preferredStopGrams ?? DEFAULT_STOP_GRAMS;
 
-  // הטווח המנצח של זמן חליטה
-  const timeBuckets: { label: string; test: (t: number) => boolean }[] = [
-    { label: 'מתחת ל-22 שניות', test: (t) => t < 22 },
-    { label: '22–25 שניות', test: (t) => t >= 22 && t < 25 },
-    { label: '25–28 שניות', test: (t) => t >= 25 && t < 28 },
-    { label: '28–32 שניות', test: (t) => t >= 28 && t <= 32 },
-    { label: 'מעל 32 שניות', test: (t) => t > 32 },
-  ];
-  const timeStats = timeBuckets
+  // הזמן שמקבל את הדירוג הגבוה, אחרי תיקון לאותה עצירה
+  const timeStats = timeBands(user)
     .map((b) => {
-      const inBucket = rated.filter((s) => b.test(s.brewTimeSec));
-      return { label: b.label, count: inBucket.length, avg: mean(inBucket.map((s) => s.rating)) };
+      const inBand = shots.filter((s) => {
+        const sec = comparableSec(s, refStop);
+        return sec !== null && b.test(sec);
+      });
+      return { label: b.label, count: inBand.length, avg: mean(inBand.map((s) => s.rating)) };
     })
     .filter((b) => b.count >= 3)
     .sort((a, b) => b.avg - a.avg);
   if (timeStats.length >= 2) {
     insights.push({
       icon: '⏱️',
-      text: `הטווח המנצח שלך: שוטים של ${timeStats[0].label} מקבלים דירוג ממוצע ${timeStats[0].avg.toFixed(1)} (${timeStats[0].count} שוטים). זה הטווח לכוון אליו.`,
+      text: `הזמן המנצח שלך: שוטים של ${timeStats[0].label} שניות (מתוקן ל-${refStop} גרם) מקבלים דירוג ממוצע ${timeStats[0].avg.toFixed(1)} (${timeStats[0].count} שוטים).`,
     });
   }
 
@@ -505,21 +484,6 @@ function buildInsights(shots: Shot[]): Insight[] {
       icon: '🎯',
       text: `${pct}% מהשוטים שלך מצוינים (דירוג ${GOOD_RATING}+). ${pct >= 50 ? 'רמה של בריסטה רציני!' : 'עם כל סשן כיול המספר הזה יטפס.'}`,
     });
-  }
-
-  // עקביות: 10 אחרונים מול 10 קודמים
-  const newest = [...shots].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  if (newest.length >= 14) {
-    const recent = consistencyScore(newest.slice(0, 10));
-    const previous = consistencyScore(newest.slice(10, 20));
-    if (recent !== null && previous !== null && Math.abs(recent - previous) >= 5) {
-      insights.push({
-        icon: recent > previous ? '📈' : '📉',
-        text: recent > previous
-          ? `העקביות שלך משתפרת: ציון ${recent} ב-10 השוטים האחרונים לעומת ${previous} בעשרה שלפניהם.`
-          : `העקביות ירדה מ-${previous} ל-${recent}. בדוק אם משהו השתנה — פולים מתיישנים? טחינה לא אחידה?`,
-      });
-    }
   }
 
   return insights;
@@ -572,8 +536,10 @@ function FreshnessCurve({ shots, bags, allTime = false }: {
 // ===== הבעיה החוזרת שלך =====
 // המוח מנתח שוט מול שוט; הכרטיס הזה מסתכל על כל ההיסטוריה ואומר מה
 // חוזר, באיזה הקשר, ומה מבין התיקונים באמת פתר את זה אצלך בפועל.
-function RecurringProblemsCard({ shots, beans, bags }: { shots: Shot[]; beans: Bean[]; bags: Bag[] }) {
-  const problems = analyzeRecurringProblems({ shots, beans, bags });
+function RecurringProblemsCard({ shots, beans, bags, grinders }: {
+  shots: Shot[]; beans: Bean[]; bags: Bag[]; grinders: Grinder[];
+}) {
+  const problems = analyzeRecurringProblems({ shots, beans, bags, grinders });
   if (problems.length === 0) return null;
 
   const [top, ...rest] = problems;
@@ -665,63 +631,41 @@ function RecurringProblemsCard({ shots, beans, bags }: { shots: Shot[]; beans: B
   );
 }
 
-// ===== מדד אמינות המוח: כמה מההמלצות שיושמו באמת עבדו =====
-// shots כבר מסונן לפולים שנבחרו. auditAllAdvice מקבץ בלאו הכי לפי
-// פולים+מטחנה, ולכן הסינון לא שובר זוגות שוט-והשוט-שאחריו.
+// ===== אמינות ההמלצות: כמה מהשינויים שיושמו שיפרו =====
+// shots כבר מסונן לפולים שנבחרו. המנוע הקודם נספר בנפרד: התוצאות שלו לא
+// מעידות על ההמלצות של היום.
+const MIN_FOLLOWED = 5; // מתחת לזה אחוז הוא רעש, לא רקורד
+
 function AdviceReliabilityCard({ shots, grinders, scopeName = null }: {
   shots: Shot[]; grinders: Grinder[]; scopeName?: string | null;
 }) {
-  // grinders נדרש כדי לפסול המלצות שחושבו מול סקאלת מטחנה שהשתנתה מאז
   const outcomes = auditAllAdvice(shots, grinders);
-  // הפרדה קריטית: "אל תשנה דבר" מול שינוי פרמטר ממשי.
-  // עד אוגוסט 2026 שתיהן נספרו יחד, ובנתונים אמיתיים 17 מתוך 23 ההמלצות
-  // שיושמו היו "אל תשנה" — קלות לקיים, ו"הצלחה" בהן היא רק שהדירוג לא
-  // ירד. המדד היה מנופח ורובו מדד כלום. רק שינויים ממשיים מעידים על
-  // איכות ההמלצות, ולכן רק הם נספרים.
-  const realChanges = outcomes.filter((o) => o.changeKind !== 'none');
-  const keeps = outcomes.filter((o) => o.changeKind === 'none' && o.followed);
-  const followed = realChanges.filter((o) => o.followed);
-  const notFollowed = realChanges.length - followed.length;
-  if (followed.length < 5) {
-    // מתחת לזה אחוז הוא רעש, לא רקורד
-    if (!scopeName) return null;
-    return (
-      <div className="card">
-        <h2><BrainIcon size={20} /> מדד אמינות המוח — {scopeName}</h2>
-        <p className="muted small">
-          יישמת עד כה {followed.length} שינויי פרמטר בפולים האלה — מעט מדי לרקורד.
-          בחר "כל הפולים יחד" כדי לראות את המדד על כל ההיסטוריה.
-        </p>
-      </div>
-    );
-  }
-
-  const succeeded = followed.filter((o) => o.improved).length;
-  const pct = Math.round((succeeded / followed.length) * 100);
-  const thin = followed.length < 10;
+  if (outcomes.length === 0) return null;
+  const now = summarizeAudit(outcomes.filter((o) => o.engineVersion === ENGINE_VERSION));
+  const old = summarizeAudit(outcomes.filter((o) => o.engineVersion !== ENGINE_VERSION));
 
   return (
     <div className="card">
-      <h2><BrainIcon size={20} /> מדד אמינות המוח{scopeName ? ` — ${scopeName}` : ''}</h2>
-      <div className="stat-grid">
-        <StatTile value={<CountUp value={followed.length} />} label="שינויים שיישמת" />
-        <StatTile value={<CountUp value={succeeded} />} label="מהם שיפרו" />
-        <StatTile value={<CountUp value={pct} suffix="%" />} label="אחוז הצלחה" />
-      </div>
-      <p className="muted small" style={{ marginTop: 10 }}>
-        המוח בודק את עצמו על <b>שינויי פרמטר בלבד</b> — טחינה, Yield, מנה או טמפרטורה.
-        המלצות "אל תשנה דבר" אינן נספרות: קל לקיים אותן, והן לא מעידות על איכות ההמלצות.
-        {keeps.length > 0 && ` (${keeps.length} פעמים המוח אמר לשמור על המתכון ושמרת.)`}
-        {notFollowed > 0 && ` ${notFollowed} שינויים שהומלצו לא יושמו.`}
-      </p>
-      {thin ? (
-        <p className="muted small" style={{ marginTop: 6 }}>
-          המדגם עדיין קטן ({followed.length} שינויים) — האחוז יתייצב עם עוד שוטים.
-        </p>
+      <h2><BrainIcon size={20} /> אמינות ההמלצות{scopeName ? ` — ${scopeName}` : ''}</h2>
+      {now.followed >= MIN_FOLLOWED ? (
+        <div className="stat-grid">
+          <StatTile value={<CountUp value={now.followed} />} label="שינויים שיישמת" />
+          <StatTile value={<CountUp value={now.improved} />} label="מהם שיפרו" />
+          <StatTile value={<CountUp value={Math.round((now.improved / now.followed) * 100)} suffix="%" />} label="אחוז הצלחה" />
+        </div>
       ) : (
+        <p className="small" style={{ margin: '2px 0' }}>
+          במנוע הנוכחי יישמת עד כה {now.followed} שינויים. האחוז יופיע אחרי {MIN_FOLLOWED}.
+        </p>
+      )}
+      <p className="muted small" style={{ marginTop: 10 }}>
+        נספרים רק שינויים ממשיים: טחינה, טמפרטורה, עצירה או חזרה להגדרות קודמות.
+        {now.kept > 0 && ` ${now.kept} פעמים ההמלצה הייתה לשמור על המתכון ושמרת.`}
+        {now.notFollowed > 0 && ` ${now.notFollowed} שינויים שהומלצו לא יושמו.`}
+      </p>
+      {old.followed > 0 && (
         <p className="muted small" style={{ marginTop: 6 }}>
-          {pct >= 70 && 'רקורד חזק — ההמלצות עובדות בשבילך.'}
-          {pct < 50 && 'רקורד חלש מהרצוי — ייתכן שהטעמים לא תמיד מתויגים מדויק, או שהפאק לא אחיד (תיעול מטשטש כל כיול).'}
+          המנוע הקודם, לא נספר כאן: {old.improved} מתוך {old.followed} שינויים שיישמת שיפרו.
         </p>
       )}
     </div>
@@ -802,12 +746,19 @@ export function AnalyticsScreen() {
   const avgRatio = mean(valid.map((s) => shotRatio(s)));
   const avgDose = mean(valid.map((s) => s.doseGrams));
   const avgYield = mean(valid.map((s) => s.yieldGrams));
-  const avgFlow = mean(valid.filter((s) => s.brewTimeSec > 0).map((s) => shotFlowRate(s)));
+  const { flow: avgFlow, missing: noFlow } = averageFlow(valid);
 
   // סדרות
   const ratingPoints: Point[] = last30.map((s) => ({ label: dateLabel(s), value: s.rating }));
   const ratingMA = movingAvg(last30.map((s) => s.rating), 5);
-  const timePoints: Point[] = last30.filter((s) => s.brewTimeSec > 0).map((s) => ({ label: dateLabel(s), value: s.brewTimeSec }));
+  // הזמנים מתוקנים לאותה עצירה, אחרת הרצועה של הטווח לא אומרת עליהם כלום
+  const refStop = user?.preferredStopGrams ?? DEFAULT_STOP_GRAMS;
+  const timeMin = user?.preferredTimeMinSec ?? DEFAULT_TIME_MIN_SEC;
+  const timeMax = user?.preferredTimeMaxSec ?? DEFAULT_TIME_MAX_SEC;
+  const timePoints: Point[] = last30.flatMap((s) => {
+    const sec = comparableSec(s, refStop);
+    return sec === null ? [] : [{ label: dateLabel(s), value: Math.round(sec * 10) / 10 }];
+  });
   const ratioPoints: Point[] = last30
     .filter((s) => shotRatio(s) > 0)
     .map((s) => ({ label: dateLabel(s), value: Math.round(shotRatio(s) * 100) / 100 }));
@@ -823,10 +774,21 @@ export function AnalyticsScreen() {
   const grindPoints: Point[] = grindShots.map((s) => ({ label: dateLabel(s), value: s.grindSetting }));
   // קווי הפרדה בכל החלפת פולים — כשמציגים הכול, הקפיצה היא פולים חדשים
   const grindMarkers = grindShots
-    .map((s, i) => (i > 0 && s.beanId !== grindShots[i - 1].beanId
-      ? { index: i, label: beanName(s.beanId) }
-      : null))
+    .map((s, i) => {
+      const before = grindShots[i - 1];
+      if (!before) return null;
+      if (s.beanId !== before.beanId) return { index: i, label: beanName(s.beanId) };
+      return topGrinder && !sameNumbering(topGrinder, before.createdAt, s.createdAt)
+        ? { index: i, label: 'מספור חדש' } : null;
+    })
     .filter((m): m is { index: number; label: string } => m !== null);
+
+  // מפת החום משווה מספרי טחינה, ולכן רק מטחנה אחת ומספור אחד
+  const newestGrind = grindShots[grindShots.length - 1];
+  const heatShots = topGrinder && newestGrind
+    ? valid.filter((s) => s.grinderId === topGrinderId
+      && sameNumbering(topGrinder, s.createdAt, newestGrind.createdAt))
+    : [];
 
   // פיזור Dose-Yield
   const scatterPoints = valid.slice(-60).map((s) => ({
@@ -849,14 +811,9 @@ export function AnalyticsScreen() {
     value: scoped.filter((s) => s.rating === i + 1).length,
   }));
 
-  // עקביות — מסוננת כמו כל השאר: השוואת "10 אחרונים מול 10 קודמים" שמערבבת
-  // שתי שקיות מודדת גם את החלפת הפולים, לא רק את היד. scoped כבר ממוין
-  // ישן→חדש ומסונן לשוטים ברי-ניתוח.
-  const newest = [...scoped].reverse();
-  const consistency = consistencyScore(newest.slice(0, 10));
-  const prevConsistency = newest.length >= 14 ? consistencyScore(newest.slice(10, 20)) : null;
+  const spread = latestPrepSpread(scoped, bags, grinders);
 
-  const insights = buildInsights(scoped);
+  const insights = buildInsights(scoped, user);
   const show = (c: AnalyticsCat) => cat === 'all' || cat === c;
 
   return (
@@ -933,34 +890,38 @@ export function AnalyticsScreen() {
             <StatTile value={<CountUp value={avgRatio} decimals={1} prefix="1:" />} label="יחס ממוצע" />
             <StatTile value={<CountUp value={avgDose} decimals={1} suffix="g" />} label="מנה ממוצעת" />
             <StatTile value={<CountUp value={avgYield} decimals={1} suffix="g" />} label="יוצא בכוס (Yield)" />
-            <StatTile value={<CountUp value={avgFlow} decimals={1} />} label="זרימה (גרם/שנ')" />
+            <StatTile value={avgFlow === null ? '—' : <CountUp value={avgFlow} decimals={2} />} label="זרימה (גרם/שנ')" />
           </div>
+          {noFlow > 0 && (
+            <p className="muted small" style={{ marginTop: 8 }}>
+              {noFlow} שוטים לא נכללו בזרימה, כי משקל העצירה שלהם לא נמדד.
+            </p>
+          )}
         </div>
       )}
 
       {/* עקביות */}
-      {show('consistency') && consistency === null && (
+      {show('consistency') && (
         <div className="card">
-          <h2><TargetIcon size={20} /> מדד העקביות שלי{scopeId ? ` — ${beanName(scopeId)}` : ''}</h2>
-          <p className="muted small">
-            צריך לפחות 4 שוטים עם זמן חליטה ומנה בפולים האלה כדי לחשב ציון עקביות.
-            כרגע יש {newest.length}.
-          </p>
-        </div>
-      )}
-      {show('consistency') && consistency !== null && (
-        <div className="card">
-          <h2><TargetIcon size={20} /> מדד העקביות שלי{scopeId ? ` — ${beanName(scopeId)}` : ''}</h2>
-          <div className="stat-grid">
-            <StatTile value={<CountUp value={consistency} />} label="ציון עקביות (10 אחרונים)" />
-            {prevConsistency !== null && <StatTile value={<CountUp value={prevConsistency} />} label="10 הקודמים" />}
-          </div>
-          <p className="muted small" style={{ marginTop: 10 }}>
-            המדד בודק כמה השוטים שלך צמודים זה לזה בזמן החליטה וביחס (0–100).
-            בריסטה עקבי מייצר את אותו שוט כל בוקר — לא רק שוט טוב אחד במקרה.
-            {consistency >= 75 && ' ציון מעולה — יש לך יד יציבה!'}
-            {consistency < 50 && ' יש מקום לשיפור — נסה להקפיד על פיזור אחיד של הקפה במחט (WDT) וטמפינג ישר.'}
-          </p>
+          <h2><TargetIcon size={20} /> פיזור ההכנה{scopeId ? ` — ${beanName(scopeId)}` : ''}</h2>
+          {spread ? (
+            <>
+              <div className="stat-grid">
+                <StatTile value={<CountUp value={spread.sdSec} decimals={1} prefix="±" suffix="s" />} label="פיזור בזמן" />
+                <StatTile value={<CountUp value={spread.shots} />} label="שוטים זהים" />
+              </div>
+              <p className="muted small" style={{ marginTop: 10 }}>
+                כמה הזמן זז כשאותה טחינה, מנה, עצירה וטמפרטורה חוזרות באותה שקית, אחרי תיקון לגיל הפולים.
+                {spread.unstable
+                  ? ' זה הרבה. כדאי להקפיד על פיזור אחיד (WDT) והידוק ישר לפני שמשנים הגדרות.'
+                  : ' זו הכנה יציבה.'}
+              </p>
+            </>
+          ) : (
+            <p className="muted small">
+              צריך שישה שוטים באותן הגדרות בשקית אחת כדי למדוד את הפיזור.
+            </p>
+          )}
         </div>
       )}
 
@@ -969,8 +930,7 @@ export function AnalyticsScreen() {
         <GrindAnalysisCard beanId={scopeId} shots={shots} bags={bags} beans={beans} grinders={grinders} user={user} />
       )}
 
-      {/* מדד אמינות המוח: המוח בודק את עצמו */}
-      {show('quality') && <RecurringProblemsCard shots={scoped} beans={beans} bags={bags} />}
+      {show('quality') && <RecurringProblemsCard shots={scoped} beans={beans} bags={bags} grinders={grinders} />}
 
       {show('consistency') && (
         <AdviceReliabilityCard
@@ -993,8 +953,10 @@ export function AnalyticsScreen() {
       {show('trends') && timePoints.length >= 2 && (
         <div className="card">
           <h2><TimerIcon size={20} /> זמן חליטה לאורך זמן</h2>
-          <LineChart points={timePoints} unit="s" band={{ from: 25, to: 32, label: 'טווח יעד 25–32' }} />
-          <p className="muted small">הרצועה המודגשת היא טווח היעד הקלאסי לאספרסו. שוטים מחוץ לה — סימן לכיול נדרש.</p>
+          <LineChart points={timePoints} unit="s" band={{ from: timeMin, to: timeMax, label: `הטווח שלך ${timeMin}–${timeMax}` }} />
+          <p className="muted small">
+            הזמנים מתוקנים לעצירה ב-{refStop} גרם, והרצועה היא הטווח שהגדרת. הזמן שנמדד בפועל מופיע ביומן.
+          </p>
         </div>
       )}
 
@@ -1013,7 +975,7 @@ export function AnalyticsScreen() {
           <LineChart points={grindPoints} markers={grindMarkers} />
           <p className="muted small">
             מסע הכיול שלך: שינויי הטחינה מספרים איך התאמת את עצמך לפולים ולטריות שלהם.
-            {grindMarkers.length > 0 && ' הקו המקווקו האנכי = החלפת פולים. הקפיצה שאחריו היא כיול חדש, לא סחיפה.'}
+            {grindMarkers.length > 0 && ' הקו המקווקו האנכי = החלפת פולים או מספור חדש בחוגה. הקפיצה שאחריו אינה סחיפה.'}
           </p>
         </div>
       )}
@@ -1031,7 +993,7 @@ export function AnalyticsScreen() {
       )}
 
       {/* מפת חום: טחינה × זמן */}
-      {show('quality') && <GrindTimeHeatmap shots={valid} />}
+      {show('quality') && <GrindTimeHeatmap shots={heatShots} user={user} />}
 
       {/* עקומת הטריות: דירוג מול גיל קלייה — גלובלית בכוונה, היא לומדת עליך */}
       {show('trends') && <FreshnessCurve shots={shots} bags={bags} allTime={!!scopeId} />}

@@ -1,4 +1,6 @@
-import { shotRatio, shotFlowRate, type Shot, type TasteTag, type RoastLevel } from '../domain/types';
+import { shotRatio, type Shot, type TasteTag, type RoastLevel } from '../domain/types';
+import { comparableSec } from './coffee/summary';
+import { DEFAULT_STOP_GRAMS } from './coffee/target';
 import { analyzable } from './shotFilter';
 
 // מנוע הלמידה האישית: מחלץ מההיסטוריה את הפרמטרים שמניבים
@@ -13,7 +15,7 @@ export interface PersonalInsights {
     dose: number | null;
     yield: number | null;
     ratio: number | null;
-    brewTime: number | null;
+    brewTime: number | null; // מתוקן לנקודת הייחוס
   };
   favoriteBeanIds: { beanId: string; avgRating: number; count: number }[];
   roastPreference: { roastLevel: RoastLevel; avgRating: number; count: number }[];
@@ -39,6 +41,7 @@ function weightedAvg(shots: Shot[], pick: (s: Shot) => number): number | null {
 export function computeInsights(
   rawShots: Shot[],
   beanRoastLevels: Map<string, RoastLevel>,
+  refStop = DEFAULT_STOP_GRAMS,
 ): PersonalInsights {
   // הלמידה מושכת ממוצע משוקלל מהשוטים — רשומה פסולה מזיזה אותו
   const shots = analyzable(rawShots);
@@ -104,7 +107,7 @@ export function computeInsights(
       dose: weightedAvg(shots, (s) => s.doseGrams),
       yield: weightedAvg(shots, (s) => s.yieldGrams),
       ratio: weightedAvg(shots, (s) => shotRatio(s)),
-      brewTime: weightedAvg(shots, (s) => s.brewTimeSec),
+      brewTime: weightedAvg(shots, (s) => comparableSec(s, refStop) ?? 0),
     },
     favoriteBeanIds,
     roastPreference,
@@ -120,4 +123,3 @@ export function learningConfidence(relevantShots: number): 'rules' | 'low' | 'me
   return 'high';
 }
 
-export { shotRatio, shotFlowRate };

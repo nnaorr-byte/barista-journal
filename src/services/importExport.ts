@@ -1,15 +1,18 @@
 import { db } from '../db/database';
-import { shotRatio, shotFlowRate, type Bean, type Shot } from '../domain/types';
+import { shotRatio, type Bean, type Shot } from '../domain/types';
+import { round2, shotMetrics } from './coffee/measurements';
 
 // ייצוא CSV / Excel / גיבוי JSON מלא + שחזור.
 
-const SHOT_HEADERS = [
+export const SHOT_HEADERS = [
   'תאריך', 'פולים', 'גרם נכנס', 'גרם בעצירה', 'גרם סופי (אחרי טפטוף)', 'יחס', 'זמן (שניות)', 'זרימה (גרם/שניה)',
-  'טחינה', 'טמפרטורה', 'סלסלה', 'פורטפילטר', 'טעמים', 'Body', 'Crema', 'Aftertaste',
+  'טחינה', 'טמפרטורה', 'סלסלה', 'פורטפילטר', 'טעמים', 'עוצמה', 'איך נראתה הזרימה', 'Body', 'Crema', 'Aftertaste',
   'דירוג', 'הערות',
 ];
 
-function shotRows(shots: Shot[], beans: Map<string, Bean>): (string | number)[][] {
+export function shotRows(shots: Shot[], beans: Map<string, Bean>): (string | number)[][] {
+  // בלי עצירה מדודה הזרימה נשארת ריקה
+  const flow = (s: Shot) => shotMetrics(s).flow;
   return shots.map((s) => [
     new Date(s.createdAt).toLocaleString('he-IL'),
     beans.get(s.beanId)?.name ?? '',
@@ -18,12 +21,14 @@ function shotRows(shots: Shot[], beans: Map<string, Bean>): (string | number)[][
     s.yieldGrams,
     Number(shotRatio(s).toFixed(2)),
     s.brewTimeSec,
-    Number(shotFlowRate(s).toFixed(2)),
+    flow(s) === null ? '' : round2(flow(s)!),
     s.grindSetting,
     s.machineTemp,
     s.basketType,
     s.portafilterType,
     [...s.tasteTags, s.tasteOther].filter(Boolean).join(', '),
+    s.strength ?? '',
+    s.flowSeen ?? '',
     s.body ?? '',
     s.crema ?? '',
     s.aftertaste ?? '',

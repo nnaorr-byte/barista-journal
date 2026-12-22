@@ -7,10 +7,8 @@ import { computeMaintenanceStatus } from '../services/maintenance';
 import { computeBackupStatus, shareBackup } from '../services/importExport';
 import { AGED_OPTIMAL_DAYS, computeFreshness, computeWinningWindow } from '../services/freshness';
 import { computeBagUsage, ratingTrend, weeklySummary } from '../services/stats';
-import { computeAgingSlope } from '../services/aging';
-import { latestPrepSpread } from '../services/coffee/summary';
+import { bagAgingSlope, latestPrepSpread } from '../services/coffee/summary';
 import { DEFAULT_STOP_GRAMS } from '../services/coffee/target';
-import { makePersonalWindowResolver } from '../services/targetWindow';
 import { nextShotRecommendation } from '../services/nextShot';
 import type { RoastLevel, Shot } from '../domain/types';
 import { AdviceBasis, StopOffer } from './AdviceParts';
@@ -84,7 +82,7 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
   // באנר הסיכום השבועי (וריאציה C מהפרוטוטייפ) — שקט, מעל ההמלצה
   // חלון היעד לכל שוט נגזר מהפולים והקלייה שלו, לא מקבוע גלובלי
   // אותו resolver כמו במסך הסיכום, כדי ששני המסכים לא יחשבו את אותו מדד אחרת
-  const week = weeklySummary(shots, 0, makePersonalWindowResolver(beans, bags, shots));
+  const week = weeklySummary(shots);
   const weekDiff = week.avgRating !== null && week.prevAvg !== null
     ? Math.round((week.avgRating - week.prevAvg) * 10) / 10
     : null;
@@ -159,7 +157,7 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
   const activeBagShots = activeBag ? shots.filter((s) => s.bagId === activeBag.id) : [];
   const activeBagAge = activeBagForAge ? daysSince(activeBagForAge.roastDate) : null;
   const agingSlope = activeBagForAge
-    ? computeAgingSlope(activeBagShots, [activeBagForAge], activeBagAge)
+    ? bagAgingSlope(activeBagShots, activeBagForAge, grinders, user?.preferredStopGrams ?? DEFAULT_STOP_GRAMS, activeBagAge)
     : null;
   const spread = latestPrepSpread(activeBagShots, bags, grinders);
 

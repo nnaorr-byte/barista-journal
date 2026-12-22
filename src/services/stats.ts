@@ -1,6 +1,6 @@
 import { shotRatio, type Bag, type Bean, type Shot } from '../domain/types';
 import { analyzable } from './shotFilter';
-import { DEFAULT_TARGET_WINDOW, type TargetWindow, type WindowResolver } from './targetWindow';
+import type { InRange } from './coffee/context';
 
 // שירות סטטיסטיקה: חישובי Dashboard, צריכת פולים ועלות לשוט.
 //
@@ -92,26 +92,11 @@ export interface Trend {
   previousAvg: number;
 }
 
-// ===== חלון היעד ("הדופק שלך") =====
-// שוט "בחלון היעד" = גם זמן החליטה בחלון של הפולים האלה, וגם דירוג מצוין.
-// זהו המדד ל"עקביות אמיתית" — לא רק שוט טוב במקרה, אלא שוט מכוון שהצליח.
-//
-// חלון הזמן אינו קבוע גלובלי: הוא נגזר מרמת הקלייה ומגיל הקלייה של השוט
-// (services/targetWindow.ts). קודם היה כאן 22–32 קבוע, וזה העניש שוטים
-// בקליות בהירות — שם היעד שהאפליקציה עצמה נותנת הוא 28–36 שניות.
-//
-// מי שקורא: מסך הסיכום מזרים לכאן את makePersonalWindowResolver — החלון
-// המכויל מהשוטים שקדמו לכל שוט. החלון המקצועי לפי הקלייה נשאר הגיבוי
-// כשאין מספיק היסטוריה.
-export const TARGET_RATING = 8;
+// ===== בטווח היעד ("הדופק שלך") =====
+// שוט "בטווח היעד" = גם הזרימה בטווח שהמנוע שופט לפיו, וגם דירוג מצוין.
+// לא רק שוט טוב במקרה, אלא שוט מכוון שהצליח. הטווח מגיע מ-makeInRange.
 
-export function isInTarget(s: Shot, window: TargetWindow): boolean {
-  return (
-    s.brewTimeSec >= window.min &&
-    s.brewTimeSec <= window.max &&
-    s.rating >= TARGET_RATING
-  );
-}
+export const TARGET_RATING = 8;
 
 // ===== סיכום שבועי =====
 // שבוע ישראלי: ראשון–שבת, בזמן מקומי.
@@ -134,19 +119,18 @@ export interface WeeklySummary {
   daysWithCoffee: number;
   prevCount: number;
   prevAvg: number | null;
-  // הדופק שלך: אחוז השוטים בחלון היעד (זמן בחלון של אותם פולים + דירוג 8+)
+  // הדופק שלך: אחוז השוטים בטווח היעד (זמן בטווח + דירוג 8+), מתוך measurable
+  measurable: number; // שוטים שאפשר לשפוט את הזמן שלהם
   inTargetCount: number;
   inTargetPct: number | null;
   prevInTargetPct: number | null;
 }
 
 // offset=0 → השבוע הנוכחי, 1 → שעבר, וכן הלאה
-// resolveWindow: חלון היעד לכל שוט (makeWindowResolver מ-targetWindow.ts).
-// בלעדיו נופלים לחלון ברירת מחדל — המדד עדיין עובד, פחות מדויק.
 export function weeklySummary(
   rawShots: Shot[],
   offset = 0,
-  resolveWindow: WindowResolver = () => DEFAULT_TARGET_WINDOW,
+  inRange: InRange = () => null,
 ): WeeklySummary {
   const shots = analyzable(rawShots);
   const start = weekStart(new Date());
@@ -156,12 +140,12 @@ export function weeklySummary(
   const prevStart = new Date(start);
   prevStart.setDate(prevStart.getDate() - 7);
 
-  const inRange = (s: Shot, a: Date, b: Date) => {
+  const within = (s: Shot, a: Date, b: Date) => {
     const t = new Date(s.createdAt);
     return t >= a && t < b;
   };
-  const wk = shots.filter((s) => inRange(s, start, end));
-  const prev = shots.filter((s) => inRange(s, prevStart, start));
+  const wk = shots.filter((s) => within(s, start, end));
+  const prev = shots.filter((s) => within(s, prevStart, start));
 
   const days = Array(7).fill(0) as number[];
   const sums = Array(7).fill(0) as number[];
@@ -173,7 +157,16 @@ export function weeklySummary(
   }
   const rated = wk.filter((s) => s.rating > 0);
   const prevRated = prev.filter((s) => s.rating > 0);
-  const inTargetCount = wk.filter((s) => isInTarget(s, resolveWindow(s))).length;
+  // שוט בלי עצירה מדודה לא נספר לא כהצלחה ולא ככישלון
+  const pulse = (list: Shot[]) => {
+    const measurable = list.filter((s) => inRange(s) !== null);
+    const hits = measurable.filter((s) => inRange(s) && s.rating >= TARGET_RATING).length;
+    return {
+      measurable: measurable.length, hits,
+      pct: measurable.length ? Math.round((hits / measurable.length) * 100) : null,
+    };
+  };
+  const now = pulse(wk);
   return {
     start,
     end,
@@ -185,11 +178,10 @@ export function weeklySummary(
     daysWithCoffee: days.filter(Boolean).length,
     prevCount: prev.length,
     prevAvg: prevRated.length ? prevRated.reduce((a, s) => a + s.rating, 0) / prevRated.length : null,
-    inTargetCount,
-    inTargetPct: wk.length ? Math.round((inTargetCount / wk.length) * 100) : null,
-    prevInTargetPct: prev.length
-      ? Math.round((prev.filter((s) => isInTarget(s, resolveWindow(s))).length / prev.length) * 100)
-      : null,
+    measurable: now.measurable,
+    inTargetCount: now.hits,
+    inTargetPct: now.pct,
+    prevInTargetPct: pulse(prev).pct,
   };
 }
 

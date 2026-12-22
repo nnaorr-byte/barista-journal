@@ -2,11 +2,11 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { compareBeans, monthlyBreakdown, topShots, ratingTrend } from '../services/stats';
 import { computeInsights } from '../services/learning';
-import { roastLabel } from '../services/recommendation';
+import { DEFAULT_STOP_GRAMS } from '../services/coffee/target';
 import { shotRatio, type RoastLevel, type Shot } from '../domain/types';
 import { BarChart, type Point } from './charts';
 import { CountUp, StatTile, EmptyState, ScreenSkeleton } from './components';
-import { TASTE_LABELS, formatDateTime, ratingClass, shotWeights } from './labels';
+import { TASTE_LABELS, formatDateTime, ratingClass, roastLabel, shotWeights } from './labels';
 import { BeanIcon, CalendarIcon, ChartIcon, FlameIcon, GearIcon, TasteIcon, TrendDownIcon, TrendIcon, TrophyIcon } from './icons';
 
 // "מבט על" — נטמע כקטגוריה בתוך מסך הניתוח (AnalyticsScreen);
@@ -17,16 +17,18 @@ import { BeanIcon, CalendarIcon, ChartIcon, FlameIcon, GearIcon, TasteIcon, Tren
 // והטופ/פלופ. השוואת הפולים היא היחידה שנעלמת: אין מה להשוות לעצמך.
 export function DashboardScreen({ beanId = '' }: { beanId?: string }) {
   const data = useLiveQuery(async () => {
-    const [shots, beans, grinders] = await Promise.all([
+    const [shots, beans, grinders, users] = await Promise.all([
       db.shots.orderBy('createdAt').toArray(), // ישן→חדש לגרפים
       db.beans.toArray(),
       db.grinders.toArray(),
+      db.users.toArray(),
     ]);
-    return { shots, beans, grinders };
+    return { shots, beans, grinders, user: users[0] };
   });
 
   if (!data) return <ScreenSkeleton cards={2} tiles={4} />;
-  const { shots: allShots, beans, grinders } = data;
+  const { shots: allShots, beans, grinders, user } = data;
+  const refStop = user?.preferredStopGrams ?? DEFAULT_STOP_GRAMS;
   const shots = beanId ? allShots.filter((s) => s.beanId === beanId) : allShots;
 
   if (shots.length === 0) {
@@ -45,7 +47,7 @@ export function DashboardScreen({ beanId = '' }: { beanId?: string }) {
   const scopeName = beanId ? beanMap.get(beanId)?.name ?? 'פולים שנמחקו' : null;
   const roastMap = new Map<string, RoastLevel>(beans.map((b) => [b.id, b.roastLevel]));
   const newestFirst = [...shots].reverse();
-  const insights = computeInsights(shots, roastMap);
+  const insights = computeInsights(shots, roastMap, refStop);
   const trend = ratingTrend(newestFirst);
 
   const beanComparison = compareBeans(beans, shots);
@@ -85,7 +87,7 @@ export function DashboardScreen({ beanId = '' }: { beanId?: string }) {
           />
           <StatTile
             value={insights.sweetSpot.brewTime ? <CountUp value={Math.round(insights.sweetSpot.brewTime)} suffix="s" /> : '—'}
-            label="הזמן המנצח שלי"
+            label={`הזמן המנצח שלי (ל-${refStop} גרם)`}
           />
         </div>
         {trend.direction !== 'insufficient' && (

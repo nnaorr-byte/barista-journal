@@ -71,11 +71,11 @@ export function confirmedRecipe(
   return null;
 }
 
-// מנטרל את השפעת הגיל מתוך ערכי זמן של שוטים משקית אחת
+// מנטרל את השפעת הגיל מתוך ערכי זמן של שוטים משקית אחת.
+// שוטים שנבדקים יחד הם כבר באותו מינון (עד 0.2 גרם). מאחדים למינון אחד,
+// כי computeAgingSlope מחלק לפי מינון מדויק ומוותר על תת-קבוצות קטנות.
 export function ageAdjust(shots: Shot[], times: number[], bag: Bag | undefined): number[] {
   if (!bag) return times;
-  // שוטים שנבדקים יחד הם כבר באותו מינון (עד 0.2 גרם). מאחדים למינון אחד,
-  // כי computeAgingSlope מחלק לפי מינון מדויק ומוותר על תת-קבוצות קטנות.
   const dose = shots[0]?.doseGrams;
   const slope = computeAgingSlope(
     shots.map((s, i) => ({ ...s, doseGrams: dose, brewTimeSec: times[i] })), [bag],

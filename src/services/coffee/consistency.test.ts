@@ -40,13 +40,16 @@ describe('prepSpread', () => {
     const shots = times.map((brewTimeSec, i) => shot(i, { brewTimeSec }));
     return prepSpread(shots[0], shots, bag);
   };
-  it('needs five shots', () => expect(run([27, 29, 31, 29])).toBeNull());
+  it('needs six shots', () => {
+    expect(run([27, 29, 31, 29])).toBeNull();
+    expect(run([27, 29, 31, 29, 30])).toBeNull();
+  });
   it('does not flag a steady barista however many shots there are', () => {
     const r = run(Array.from({ length: 20 }, (_, i) => 29 + [-2, 0, 2, 0][i % 4]));
     expect(r?.unstable).toBe(false);
   });
   it('flags a spread of 3 s or more', () => {
-    expect(run([24, 33, 25, 34, 29])?.unstable).toBe(true);
+    expect(run([24, 33, 25, 34, 29, 29])?.unstable).toBe(true);
   });
 });
 
@@ -148,24 +151,32 @@ describe('ageAdjust, edges', () => {
 });
 
 describe('prepSpread, counting rules', () => {
-  const times = [24, 33, 25, 34, 29];
+  const times = [24, 33, 25, 34, 29, 29];
   const base = times.map((brewTimeSec, i) => shot(i, { brewTimeSec }));
-  it('reports the sample standard deviation over exactly five shots', () => {
+  it('reports the sample standard deviation over exactly six shots', () => {
     const r = prepSpread(base[0], base, bag);
-    expect(r?.shots).toBe(5);
-    expect(r?.sdSec).toBeCloseTo(Math.sqrt(20.5), 6);
+    expect(r?.shots).toBe(6);
+    expect(r?.sdSec).toBeCloseTo(Math.sqrt(16.4), 6);
   });
   it('flags a spread of exactly 3 s', () => {
-    const t = [26, 32, 26, 32, 29].map((brewTimeSec, i) => shot(i, { brewTimeSec }));
-    const r = prepSpread(t[0], t, bag);
+    const t3 = [24.5, 33.5, 27.5, 30.5, 29, 29].map((brewTimeSec, i) => shot(i, { brewTimeSec }));
+    const r = prepSpread(t3[0], t3, bag);
     expect(r?.sdSec).toBeCloseTo(3, 9);
     expect(r?.unstable).toBe(true);
   });
   it('does not flag a spread of exactly 2 s', () => {
-    const t2 = [27, 31, 27, 31, 29].map((brewTimeSec, i) => shot(i, { brewTimeSec }));
+    const t2 = [26, 32, 28, 30, 29, 29].map((brewTimeSec, i) => shot(i, { brewTimeSec }));
     const r = prepSpread(t2[0], t2, bag);
     expect(r?.sdSec).toBeCloseTo(2, 9);
     expect(r?.unstable).toBe(false);
+  });
+  it('skips excluded, choked, other-bag, other-dose and zero-time shots', () => {
+    const with6th = (over: Partial<Shot>) => [...base.slice(0, 5), shot(9, { brewTimeSec: 29, ...over })];
+    expect(prepSpread(base[0], with6th({ excluded: true }), bag)).toBeNull();
+    expect(prepSpread(base[0], with6th({ choked: true }), bag)).toBeNull();
+    expect(prepSpread(base[0], with6th({ bagId: 'other' }), bag)).toBeNull();
+    expect(prepSpread(base[0], with6th({ doseGrams: 17 }), bag)).toBeNull();
+    expect(prepSpread(base[0], with6th({ brewTimeSec: 0 }), bag)).toBeNull();
   });
   it('removes bean age before measuring the spread', () => {
     const aged = { ...bag, roastDate: '2025-12-25' };
@@ -174,12 +185,53 @@ describe('prepSpread, counting rules', () => {
     expect(r?.sdSec).toBeCloseTo(0, 6);
     expect(r?.unstable).toBe(false);
   });
-  it('skips excluded, choked, other-bag, other-dose and zero-time shots', () => {
-    const with5th = (over: Partial<Shot>) => [...base.slice(0, 4), shot(9, { brewTimeSec: 29, ...over })];
-    expect(prepSpread(base[0], with5th({ excluded: true }), bag)).toBeNull();
-    expect(prepSpread(base[0], with5th({ choked: true }), bag)).toBeNull();
-    expect(prepSpread(base[0], with5th({ bagId: 'other' }), bag)).toBeNull();
-    expect(prepSpread(base[0], with5th({ doseGrams: 17 }), bag)).toBeNull();
-    expect(prepSpread(base[0], with5th({ brewTimeSec: 0 }), bag)).toBeNull();
+  it('removes an ageing trend in six shots taken every other day', () => {
+    const aged = { ...bag, roastDate: '2025-12-25' };
+    const drift = [32, 29, 26, 23, 20, 17].map((brewTimeSec, i) =>
+      shot(i, { brewTimeSec, createdAt: new Date(Date.UTC(2026, 0, 1 + 2 * i, 8)).toISOString() }));
+    const r = prepSpread(drift[0], drift, aged);
+    expect(r?.unstable).toBe(false);
+    expect(r?.sdSec).toBeCloseTo(0, 6);
+  });
+  it('keeps the age correction when doses vary within 0.2 g', () => {
+    const aged = { ...bag, roastDate: '2025-12-25' };
+    const doses = [16.0, 16.1, 15.9, 16.05, 16.0, 16.1, 15.9, 16.05];
+    const eight = doses.map((doseGrams, i) => shot(i, { doseGrams, brewTimeSec: 32 - i }));
+    const r = prepSpread(eight[0], eight, aged);
+    expect(r?.shots).toBe(8);
+    expect(r?.sdSec).toBeCloseTo(0, 6);
+    expect(r?.unstable).toBe(false);
+  });
+});
+
+describe('ageAdjust, dose handling', () => {
+  it('corrects drift when doses vary within 0.2 g', () => {
+    const aged = { ...bag, roastDate: '2025-12-25' };
+    const doses = [16.0, 16.1, 15.9, 16.05, 16.0, 16.1, 15.9, 16.05];
+    const eight = doses.map((doseGrams, i) => shot(i, { doseGrams }));
+    const drifting = eight.map((_, i) => 32 - i);
+    const out = ageAdjust(eight, drifting, aged);
+    expect(Math.max(...out) - Math.min(...out)).toBeLessThan(0.000001);
+  });
+});
+
+describe('confirmedRecipe, pairing rules', () => {
+  it('returns null when two good shots differ only in grind', () => {
+    const shots = [shot(1, { rating: 9, grindSetting: 15 }), shot(2, { rating: 9, grindSetting: 14 })];
+    expect(confirmedRecipe(shots, 28, 28)).toBeNull();
+  });
+  it('returns null when two good shots differ only in temperature', () => {
+    const shots = [shot(1, { rating: 9, machineTemp: 'medium' }), shot(2, { rating: 9, machineTemp: 'high' })];
+    expect(confirmedRecipe(shots, 28, 28)).toBeNull();
+  });
+  it('uses an older matching pair when the newest good shot has no match', () => {
+    const shots = [
+      shot(1, { rating: 9, grindSetting: 15, brewTimeSec: 29 }),
+      shot(2, { rating: 9, grindSetting: 15, brewTimeSec: 31 }),
+      shot(3, { rating: 9, grindSetting: 14 }),
+    ];
+    const r = confirmedRecipe(shots, 28, 28);
+    expect(r?.grind).toBe(15);
+    expect(r?.shotIds).toEqual(['s2', 's1']);
   });
 });

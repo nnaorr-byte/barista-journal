@@ -7,7 +7,9 @@ import { isGoodShot } from './taste';
 const DOSE_TOLERANCE = 0.2;
 export const STOP_TOLERANCE = 1;
 const EPS = 1e-6;
-const MIN_SPREAD_SHOTS = 5;
+// 6 ולא 5: תיקון הגיל דורש לפחות 6 שוטים כדי שהשיפוע ייחשב מדיד. ב-5 שוטים
+// דריפט של הזדקנות היה מדווח כהכנה לא יציבה.
+const MIN_SPREAD_SHOTS = 6;
 export const UNSTABLE_SD_SEC = 3;
 
 export const newestFirst = (a: Shot, b: Shot): number => b.createdAt.localeCompare(a.createdAt);
@@ -72,7 +74,12 @@ export function confirmedRecipe(
 // מנטרל את השפעת הגיל מתוך ערכי זמן של שוטים משקית אחת
 export function ageAdjust(shots: Shot[], times: number[], bag: Bag | undefined): number[] {
   if (!bag) return times;
-  const slope = computeAgingSlope(shots.map((s, i) => ({ ...s, brewTimeSec: times[i] })), [bag]);
+  // שוטים שנבדקים יחד הם כבר באותו מינון (עד 0.2 גרם). מאחדים למינון אחד,
+  // כי computeAgingSlope מחלק לפי מינון מדויק ומוותר על תת-קבוצות קטנות.
+  const dose = shots[0]?.doseGrams;
+  const slope = computeAgingSlope(
+    shots.map((s, i) => ({ ...s, doseGrams: dose, brewTimeSec: times[i] })), [bag],
+  );
   const ages = shots.map((s) => roastAgeDays(s, bag));
   if (!slope?.meaningful || ages.some((a) => a === null)) return times;
   const known = ages as number[];
@@ -86,7 +93,7 @@ export interface PrepSpread {
   unstable: boolean;
 }
 
-// סטיית תקן של הזמן בשוטים זהים לשוט הנתון, מאותה שקית. null = פחות מ-5
+// סטיית תקן של הזמן בשוטים זהים לשוט הנתון, מאותה שקית. null = פחות מ-6
 export function prepSpread(shot: Shot, shots: Shot[], bag: Bag | undefined): PrepSpread | null {
   const group = shots.filter(
     (s) => isAnalyzable(s) && s.bagId === shot.bagId && s.brewTimeSec > 0 && sameRecipe(shot, s),

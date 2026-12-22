@@ -150,6 +150,12 @@ export function decide(input: DecideInput): Decision {
   const coarserOrRepeat = (reason: Reason, unclearTaste = false): Decision =>
     finish(grindMove('coarser', dial.step) ?? { kind: 'repeat' }, reason, { unclearTaste });
 
+  // פעמיים ברצף: צעד גס יותר, אבל לא לשוט שכבר מהיר מהטווח
+  const twice = (reason: Reason, unclearTaste = false): Decision =>
+    sec !== null && sec < target.minSec
+      ? finish({ kind: 'repeat' }, reason, { unclearTaste })
+      : coarserOrRepeat(reason, unclearTaste);
+
   // ---- שלב 1: האם השוט הוא מדידה ----
   if (shot.excluded) return finish({ kind: 'repeat' }, 'excluded');
   if (shot.choked) return coarserOrRepeat('choked');
@@ -158,7 +164,7 @@ export function decide(input: DecideInput): Decision {
   const uneven = (s: Shot | null) => s?.flowSeen === 'spurting' || s?.flowSeen === 'one-sided';
   if (uneven(shot)) {
     return !good && uneven(previous)
-      ? coarserOrRepeat('uneven-flow-twice')
+      ? twice('uneven-flow-twice')
       : finish({ kind: 'repeat' }, 'uneven-flow');
   }
 
@@ -323,7 +329,7 @@ export function decide(input: DecideInput): Decision {
       return finish({ kind: 'repeat' }, 'taste-missing', { unclearTaste: true });
     case 'mixed':
       return previous && readTaste(previous).flavour === 'mixed'
-        ? coarserOrRepeat('sour-and-bitter-twice', true)
+        ? twice('sour-and-bitter-twice', true)
         : finish({ kind: 'repeat' }, 'sour-and-bitter', { unclearTaste: true });
     case 'flat': {
       if (sec === null) return finish({ kind: 'repeat' }, 'not-sweet', { unclearTaste: true });

@@ -937,3 +937,25 @@ describe('a dial that was renumbered', () => {
     expect(go(s, [wall]).reason).toBe('grind-limit');
   });
 });
+
+describe('twice in a row, on a shot that ran fast', () => {
+  const mixed = { tasteTags: ['sour' as const, 'bitter' as const] };
+  it.each([
+    ['uneven-flow-twice', uneven],
+    ['sour-and-bitter-twice', mixed],
+  ] as const)('%s: repeats below the range, and goes coarser from 27 s', (reason, what) => {
+    const at27 = run(at(27, what), hist(what));
+    expect(at27).toMatchObject({ change: { kind: 'grind', direction: 'coarser' }, reason });
+    const below = run(at(26.9, what), hist(what));
+    expect(below).toMatchObject({ change: { kind: 'repeat' }, reason });
+    expect(below.next.grind).toBe(15);
+    // בלי זמן להישען עליו: גס יותר כמו קודם
+    for (const blind of [{ yieldStopGrams: null }, { basketType: 'Pressurized' }]) {
+      expect(run(at(14, { ...what, ...blind }), hist({ ...what, ...blind })).change)
+        .toMatchObject({ kind: 'grind', direction: 'coarser' });
+    }
+  });
+  it('repeats uneven flow on a shot under 6 s', () => {
+    expect(run(at(5, uneven), hist(uneven)).change.kind).toBe('repeat');
+  });
+});

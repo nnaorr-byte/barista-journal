@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { learnGrinderResponse } from './grinderResponse';
+import { grindIncrement, learnGrinderResponse } from './grinderResponse';
 import { bag, grinder, learned4, shot } from './testData';
 
 const learn = (shots = learned4, g = grinder) => learnGrinderResponse(shots, g, [bag], 28);
@@ -108,5 +108,28 @@ describe('learnGrinderResponse, edge cases', () => {
     expect(learnGrinderResponse(aged, grinder, [otherBag, agedBag], 28)?.secPerStep).toBeCloseTo(4, 1);
     // without a roast date the drift cannot be removed, so the grind effect reads low
     expect(learnGrinderResponse(aged, grinder, [bag], 28)?.secPerStep).toBeCloseTo(3.5, 1);
+  });
+});
+
+describe('grindIncrement', () => {
+  const half = { ...grinder, scaleStep: 0.5 };
+  const at = (...grinds: number[]) => grinds.map((grindSetting, i) => shot(i, { grindSetting }));
+  it('is 0.1 once 3 shots of the grinder were ground between steps', () => {
+    expect(grindIncrement(half, at(7.8, 8.2, 8, 7.5))).toBe(0.5);
+    expect(grindIncrement(half, at(7.8, 8.2, 8.3))).toBe(0.1);
+  });
+  it('counts only the shots of this grinder', () => {
+    expect(grindIncrement(half, [...at(7.8, 8.2), shot(5, { grindSetting: 8.3, grinderId: 'x' })])).toBe(0.5);
+  });
+  it('does not read float noise as a setting between steps', () => {
+    const noise = at(0.1 * 3, 0.1 * 3, 0.1 * 3);
+    expect(grindIncrement({ ...grinder, scaleStep: 0.15 }, noise)).toBe(0.15);
+  });
+  it('keeps the step of a grinder that already moves in 0.1 or less', () => {
+    expect(grindIncrement({ ...grinder, scaleStep: 0.1 }, at(7.85, 8.25, 8.35))).toBe(0.1);
+    expect(grindIncrement({ ...grinder, scaleStep: 0.05 }, at(7.81, 8.21, 8.31))).toBe(0.05);
+  });
+  it('treats a scale step of 0 as 1', () => {
+    expect(grindIncrement({ ...grinder, scaleStep: 0 }, [])).toBe(1);
   });
 });

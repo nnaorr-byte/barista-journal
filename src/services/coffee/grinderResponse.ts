@@ -7,11 +7,22 @@ const MIN_SHOTS = 6;
 const MIN_CORRELATION = 0.5;
 const MIN_SEC_PER_STEP = 0.5;
 const DOSE_TOLERANCE = 0.3;
+const FINE_INCREMENT = 0.1;
+const MIN_BETWEEN_SHOTS = 3;
 const EPS = 1e-6;
 
 export interface GrinderResponse {
   secPerStep: number; // כמה שניות מוסיף צעד אחד דק יותר (מספר נמוך = דק)
   shots: number;
+}
+
+// המהלך הקטן ביותר שמציעים. מי שכבר טחן בין הצעדים מקבל עשיריות
+export function grindIncrement(grinder: Grinder, shots: Shot[]): number {
+  const step = grinder.scaleStep || 1;
+  if (step <= FINE_INCREMENT) return step;
+  const between = shots.filter((s) => s.grinderId === grinder.id
+    && Math.abs(s.grindSetting / step - Math.round(s.grindSetting / step)) > EPS);
+  return between.length >= MIN_BETWEEN_SHOTS ? FINE_INCREMENT : step;
 }
 
 // רגרסיה בתוך כל שקית, אחרי ניכוי הממוצע שלה, כדי שהבדלים בין פולים

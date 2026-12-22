@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import type { Bag, Bean, Shot } from '../../domain/types';
+import type { Bag, Bean, Grinder, Shot } from '../../domain/types';
 import { decide } from './decide';
 import { bag, bean, grinder, learned4, shot, user } from './testData';
 
 const run = (
-  s: Shot, before: Shot[] = [], over: { bean?: Partial<Bean>; bag?: Partial<Bag> } = {},
+  s: Shot, before: Shot[] = [],
+  over: { bean?: Partial<Bean>; bag?: Partial<Bag>; grinder?: Grinder } = {},
 ) => {
   const theBag = { ...bag, ...over.bag };
   return decide({
-    shot: s, shots: [...before, s], user, grinder,
+    shot: s, shots: [...before, s], user, grinder: over.grinder ?? grinder,
     bean: { ...bean, ...over.bean }, bag: theBag, bags: [theBag],
   });
 };
@@ -686,9 +687,20 @@ describe('following the advice', () => {
   // מכונה דטרמיניסטית: גס יותר = מהיר יותר. מעט מיצוי חמוץ, הרבה מר.
   function follow(o: {
     start: number; secPerStep: number; bestSec: number; marks: boolean; learned: boolean; body: number;
+    step?: number;
   }) {
-    const journal: Shot[] = o.learned ? learnedAt(o.secPerStep) : [];
-    let grind = o.start;
+    const step = o.step ?? 1;
+    // start הוא בצעדים מ-15, כדי שאותן התחלות ישמשו כל מטחנה
+    const dial = (g: number) => Math.round((15 + (g - 15) * step) * 100) / 100;
+    const theGrinder = { ...grinder, scaleStep: step };
+    const journal: Shot[] = (o.learned ? learnedAt(o.secPerStep) : [])
+      .map((s) => ({ ...s, grindSetting: dial(s.grindSetting) }));
+    // מטחנה של חצאי צעדים שכבר טחנו בה שלוש פעמים ביניהם, בפולים אחרים
+    if (step < 1) {
+      journal.push(...[15.3, 15.3, 15.3].map((grindSetting, i) =>
+        shot(7 + i, { id: `between${i}`, beanId: 'x', bagId: 'x', grindSetting })));
+    }
+    let grind = dial(o.start);
     let temp: Shot['machineTemp'] = 'medium';
     let stop = 28;
     let lastError: number | null = null;
@@ -697,7 +709,7 @@ describe('following the advice', () => {
     let change = 'keep';
     for (let n = 0; n < 20; n++) {
       expect(grind).toBeGreaterThan(wall);
-      const sec = 29 - (grind - 15) * o.secPerStep;
+      const sec = 29 - ((grind - 15) / step) * o.secPerStep;
       const choked = sec > 55;
       // שניות שוות ערך: מעלת חום ושני גרם בכוס מוסיפים מיצוי
       const error = sec - o.bestSec + 3 * (TEMP.indexOf(temp) - 1) + 1.5 * (stop - 28);
@@ -718,7 +730,7 @@ describe('following the advice', () => {
       lastError = Math.abs(error);
       settings.push(`${grind}/${temp}/${stop}`);
       const accepted = stop === 28 ? null : stop;
-      const d = run(s, journal, { bean: { acceptedStopGrams: accepted } });
+      const d = run(s, journal, { bean: { acceptedStopGrams: accepted }, grinder: theGrinder });
       journal.push(s);
       change = d.change.kind;
       grind = d.next.grind;
@@ -738,24 +750,26 @@ describe('following the advice', () => {
       Math.min(n, moves.get(key.split('>').reverse().join('>')) ?? 0)));
   }
 
+  type Run = Parameters<typeof follow>[0];
+  const problemsOf = (runs: Run[]) => runs.flatMap((o) => {
+    const { settings, change } = follow(o);
+    const why = worstPingPong(settings) > 1 ? 'ping-pong'
+      : change !== 'keep' && change !== 'repeat' ? `ends with ${change}` : null;
+    return why ? [`${why} ${JSON.stringify(o)} ${settings.join(' ')}`] : [];
+  });
+
+  const grid = (starts: number[], secs: number[], bodies: number[]): Run[] => starts.flatMap((start) =>
+    secs.flatMap((secPerStep) => [29, 29 + secPerStep / 2, 27, 33].flatMap((bestSec) =>
+      [true, false].flatMap((marks) => [true, false].flatMap((learned) => bodies.map((body) =>
+        ({ start, secPerStep, bestSec, marks, learned, body })))))));
+
   it('never ping-pongs, never chokes twice and settles', () => {
-    const problems: string[] = [];
-    for (const start of [13, 17, 21, 6]) { // חמוץ/מר קרוב, מהיר מאוד וחנוק
-      for (const secPerStep of [2, 4, 5]) {
-        for (const bestSec of [29, 29 + secPerStep / 2, 27, 33]) {
-          for (const marks of [true, false]) {
-            for (const [learned, body] of [true, false].flatMap((l) => [28, 27, 29, 26, 30].map((b) => [l, b] as const))) {
-              const o = { start, secPerStep, bestSec, marks, learned, body };
-              const { settings, change } = follow(o);
-              const why = worstPingPong(settings) > 1 ? 'ping-pong'
-                : change !== 'keep' && change !== 'repeat' ? `ends with ${change}` : null;
-              if (why) problems.push(`${why} ${JSON.stringify(o)} ${settings.join(' ')}`);
-            }
-          }
-        }
-      }
-    }
-    expect(problems).toEqual([]);
+    // חמוץ/מר קרוב, מהיר מאוד וחנוק
+    expect(problemsOf(grid([13, 17, 21, 6], [2, 4, 5], [28, 27, 29, 26, 30]))).toEqual([]);
+  });
+  it('holds on a grinder of 0.5 steps used in 0.1 moves', () => {
+    const runs = grid([13, 17, 21, 6, 15.6], [2, 4, 5], [28, 26, 30]).map((o) => ({ ...o, step: 0.5 }));
+    expect(problemsOf(runs)).toEqual([]);
   });
 });
 
@@ -814,5 +828,51 @@ describe('after a declined offer', () => {
     for (const s of [at(31, { ...sour, machineTemp: 'high' }), at(28, { ...bitter, machineTemp: 'low' })]) {
       expect(run(s, [], declined)).toMatchObject({ change: { kind: 'repeat' }, reason: 'stop-declined' });
     }
+  });
+});
+
+describe('grinder with 0.5 steps used in 0.1 moves', () => {
+  const half = { ...grinder, scaleStep: 0.5 };
+  // שתי טחינות בין הצעדים בפולים אחרים. השוט הנשפט, ב-7.8, הוא השלישי
+  const between = [8.2, 8.3].map((grindSetting, i) =>
+    shot(10 + i, { beanId: 'x', bagId: 'x', grindSetting }));
+  const go = (sec: number, over: Partial<Shot> = {}, before: Shot[] = []) =>
+    run(at(sec, { grindSetting: 7.8, ...over }), [...between, ...before], { grinder: half });
+  // 4 שניות לצעד של 0.5
+  const known = learned4.map((s) => ({ ...s, grindSetting: 8 + (s.grindSetting - 15) * 0.5 }));
+
+  it('moves 0.3 for sour, bitter and flat', () => {
+    expect(go(29, sour).change)
+      .toEqual({ kind: 'grind', direction: 'finer', steps: 0.6, from: 7.8, to: 7.5 });
+    expect(go(31, bitter).change).toMatchObject({ direction: 'coarser', to: 8.1, steps: 0.6 });
+    expect(go(29, { tasteTags: ['flat'] }).change).toMatchObject({ to: 7.5 });
+  });
+  it('moves a full step until 3 shots were ground between steps', () => {
+    const d = run(at(29, { ...sour, grindSetting: 7.8 }), between.slice(1), { grinder: half });
+    expect(d.change).toMatchObject({ to: 7.3, steps: 1 });
+  });
+  it('rounds a learned flow move to 0.1', () => {
+    expect(go(24, ok, known).change).toMatchObject({ to: 7.1, steps: 1.4 });
+    expect(go(10, ok, known).change).toMatchObject({ to: 6.3, steps: 3 });
+  });
+  it('moves 1 or 2 full steps when not learned', () => {
+    expect(go(21, ok).change).toMatchObject({ to: 7.3, steps: 1 });
+    expect(go(14, ok).change).toMatchObject({ to: 6.8, steps: 2 });
+  });
+  it('goes a full step coarser after a choke and after uneven flow twice', () => {
+    expect(go(60, { choked: true }).change).toMatchObject({ to: 8.3, steps: 1 });
+    expect(go(29, uneven, [shot(19, uneven)]).change).toMatchObject({ to: 8.3, steps: 1 });
+  });
+  it('stops one increment above the choke wall', () => {
+    const wall = shot(19, { choked: true, grindSetting: 7.5 });
+    const third = shot(12, { beanId: 'x', bagId: 'x', grindSetting: 7.8 });
+    expect(go(14, { grindSetting: 8 }, [third, wall]).change).toMatchObject({ to: 7.6, steps: 0.8 });
+  });
+  it('predicts the room with the size of the taste move', () => {
+    // 0.3 הם 0.6 צעד, כלומר 2.4 שניות
+    expect(go(30, sour, known).change).toMatchObject({ kind: 'grind', to: 7.5 });
+    expect(go(30.2, sour, known).change.kind).toBe('temp');
+    expect(go(28.9, bitter, known).change).toMatchObject({ kind: 'grind', to: 8.1 });
+    expect(go(28.8, bitter, known).change.kind).toBe('temp');
   });
 });

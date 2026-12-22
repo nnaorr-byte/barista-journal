@@ -1,12 +1,15 @@
 import type {
   Bag, Bean, Grinder, MachineTempSetting, Shot, UserProfile,
 } from '../../domain/types';
-import { chokeFloor, fineLimit, isAnalyzable } from '../shotFilter';
+import { isAnalyzable } from '../shotFilter';
 import { rateConfidence, type Confidence } from './confidence';
 import { STOP_TOLERANCE, confirmedRecipe, newestFirst, type ConfirmedRecipe } from './consistency';
+import {
+  flowSize, grindDial, moveGrind, tasteSize, type Direction, type GrindChange,
+} from './grindMove';
 import { learnGrinderResponse, type GrinderResponse } from './grinderResponse';
 import {
-  basketKey, comparableTime, isPressurized, measuredStop, median, round1, round2, shotMetrics, typicalDrip,
+  basketKey, comparableTime, isPressurized, measuredStop, median, round1, shotMetrics, typicalDrip,
   type ComparableTime, type ShotMetrics,
 } from './measurements';
 import { beanStop, targetFor, type Target } from './target';
@@ -16,8 +19,6 @@ export const ENGINE_VERSION = 3;
 
 const DOSE_TOLERANCE = 0.3;
 const STOP_MOVE = 2;
-const MAX_LEARNED_STEPS = 3;
-const BIG_GAP_SEC = 10;
 const MAX_BLIND_GRIND_MOVES = 2; // בלי זמן להישען עליו לא טוחנים לאותו כיוון בלי סוף
 const EPS = 1e-6;
 const TEMPS: MachineTempSetting[] = ['low', 'medium', 'high'];
@@ -26,12 +27,10 @@ const INVALID_MEASUREMENT: Reason[] = [
   'excluded', 'choked', 'uneven-flow', 'uneven-flow-twice', 'dose-off', 'stop-far-off',
 ];
 
-type Direction = 'finer' | 'coarser';
-
 export type Change =
   | { kind: 'keep' }
   | { kind: 'repeat' }
-  | { kind: 'grind'; direction: Direction; steps: number; from: number; to: number }
+  | GrindChange
   | { kind: 'temp'; from: MachineTempSetting; to: MachineTempSetting }
   | { kind: 'offer-stop'; from: number; to: number }
   | { kind: 'go-back'; toShotId: string };
@@ -99,11 +98,7 @@ export function decide(input: DecideInput): Decision {
   const usualDose = recipe?.dose
     ?? (inBag.length >= 3 ? median(inBag.slice(0, 5).map((s) => s.doseGrams)) : user.defaultDoseGrams);
 
-  const step = grinder.scaleStep || 1;
-  const hardFineLimit = Math.max(
-    grinder.scaleMin,
-    fineLimit(chokeFloor([...onSetup, shot]), step) ?? grinder.scaleMin,
-  );
+  const dial = grindDial(grinder, [...prior, shot], [...onSetup, shot]);
 
   const flowUsable = !isPressurized(shot.basketType)
     && (comparable.status === 'ok' || comparable.status === 'too-fast');
@@ -147,20 +142,11 @@ export function decide(input: DecideInput): Decision {
     };
   };
 
-  const grindMove = (direction: Direction, steps: number): Change | null => {
-    const from = shot.grindSetting;
-    const wanted = direction === 'finer' ? from - steps * step : from + steps * step;
-    // גם מהלך גס לא נוחת בתוך קיר החניקה
-    const to = direction === 'finer'
-      ? Math.max(wanted, hardFineLimit)
-      : Math.min(Math.max(wanted, hardFineLimit), grinder.scaleMax);
-    const moved = direction === 'finer' ? from - to : to - from;
-    if (moved < EPS) return null;
-    return { kind: 'grind', direction, steps: round2(moved / step), from, to: round2(to) };
-  };
+  const grindMove = (direction: Direction, size: number) =>
+    moveGrind(dial, shot.grindSetting, direction, size);
 
   const coarserOrRepeat = (reason: Reason, unclearTaste = false): Decision =>
-    finish(grindMove('coarser', 1) ?? { kind: 'repeat' }, reason, { unclearTaste });
+    finish(grindMove('coarser', dial.step) ?? { kind: 'repeat' }, reason, { unclearTaste });
 
   // ---- שלב 1: האם השוט הוא מדידה ----
   if (shot.excluded) return finish({ kind: 'repeat' }, 'excluded');
@@ -191,10 +177,7 @@ export function decide(input: DecideInput): Decision {
   if (sec !== null && !inFlow(sec)) {
     const direction: Direction = sec < target.minSec ? 'finer' : 'coarser';
     const gap = Math.abs(target.aimSec - sec);
-    const steps = response
-      ? Math.min(MAX_LEARNED_STEPS, Math.max(1, Math.round(gap / response.secPerStep)))
-      : gap >= BIG_GAP_SEC ? 2 : 1;
-    const move = grindMove(direction, steps);
+    const move = grindMove(direction, flowSize(dial, gap, response));
     return move
       ? finish(move, direction === 'finer' ? 'too-fast' : 'too-slow', { learned: true })
       : finish({ kind: 'repeat' }, 'grind-limit');
@@ -206,7 +189,7 @@ export function decide(input: DecideInput): Decision {
   // vsPrevious נרשם מול השוט שקדם בפועל, גם אם הוא חנוק או מוחרג
   const lastInBag = prior.find((s) => s.bagId === shot.bagId);
   if (shot.vsPrevious === 'worse' && previous && previous.id === lastInBag?.id
-    && changed(previous, shot) && previous.grindSetting >= hardFineLimit - EPS) {
+    && changed(previous, shot) && previous.grindSetting >= dial.min - EPS) {
     // בסלסלה מלחיצה הזמן לא אומר כלום על הזרימה
     const before: ComparableTime = isPressurized(previous.basketType)
       ? { status: 'unmeasured' }
@@ -265,7 +248,8 @@ export function decide(input: DecideInput): Decision {
     if (sec === null) return blindMoves(direction) < MAX_BLIND_GRIND_MOVES;
     if (response) {
       // שניות נרשמות כמספר שלם, ולכן גם התחזית מעוגלת
-      const expected = Math.round(sec + (direction === 'finer' ? 1 : -1) * response.secPerStep);
+      const shift = response.secPerStep * (tasteSize(dial) / dial.step);
+      const expected = Math.round(sec + (direction === 'finer' ? shift : -shift));
       return direction === 'finer' ? expected <= target.maxSec : expected >= target.minSec;
     }
     const middle = (target.minSec + target.maxSec) / 2;
@@ -316,7 +300,7 @@ export function decide(input: DecideInput): Decision {
   };
 
   const fixExtraction = (direction: Direction, reason: Reason): Decision => {
-    const move = hasRoom(direction) ? grindMove(direction, 1) : null;
+    const move = hasRoom(direction) ? grindMove(direction, tasteSize(dial)) : null;
     if (move) return finish(move, reason, { learned: true });
 
     // מעלה אחת של טמפרטורה: חם יותר לחמוץ, קר יותר למר
@@ -345,7 +329,7 @@ export function decide(input: DecideInput): Decision {
       // אותו מהלך מההגדרות האלה כבר השאיר את השוט שטוח
       const stayedFlat = moved((a, b) => !changed(a, shot) && grindWent(direction)(a, b)
         && readTaste(b).flavour === 'flat');
-      const move = !stayedFlat && hasRoom(direction) ? grindMove(direction, 1) : null;
+      const move = !stayedFlat && hasRoom(direction) ? grindMove(direction, tasteSize(dial)) : null;
       return finish(move ?? { kind: 'repeat' }, 'not-sweet', { unclearTaste: true });
     }
     case 'sour':

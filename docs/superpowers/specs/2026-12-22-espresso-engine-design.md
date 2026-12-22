@@ -178,7 +178,8 @@ the full step.
 - On Naor's shots since the dial change, moves of 0.1–0.4 changed the time by about 2 s
   (20 moves, give or take 0.6 s), after allowing for the way an unusually fast or slow
   shot tends to be followed by a normal one. That is why 0.3 is the taste move. Larger
-  moves showed no clear effect in the same data (19 moves).
+  moves showed no clear effect in the same data (19 moves), so the size of the flow moves
+  is not confirmed by it. Check again once more large moves are recorded.
 - Seconds per step is learned per grinder, by comparing `Tc` between shots of the same
   bag and dose. It needs 6 shots, 2 grind settings, at least 0.5 s per step and
   a correlation of 0.7 or stronger. A weaker relationship must not set the size: the move

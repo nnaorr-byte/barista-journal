@@ -115,6 +115,7 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
         user,
         bean: activeBagBean,
         bag: activeBag,
+        bags,
         shots,
         grinders,
         sessions: dialInSessions,
@@ -126,7 +127,7 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
     : null;
 
   const recommendation = next?.recommendation ?? null;
-  const dialInAdvice = next?.dialInAdvice ?? null;
+  const dialInAdvice = next?.session ? next.advice : null;
   const dialInState = dialInAdvice?.dialIn ?? null;
   const dialInBean = next?.session ? activeBagBean : null;
   const dialInShots = next?.sessionShots ?? [];
@@ -432,8 +433,8 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
                   </span>
                   <span className="dial-in-count">שוט {dialInState.shotIndex}</span>
                 </div>
-                <ol className="dial-in-track" aria-label={`שלב ${dialInState.phaseStep} מתוך 4`}>
-                  {[1, 2, 3, 4].map((n) => (
+                <ol className="dial-in-track" aria-label={`שלב ${dialInState.phaseStep} מתוך 3`}>
+                  {[1, 2, 3].map((n) => (
                     <li
                       key={n}
                       className={

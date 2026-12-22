@@ -368,11 +368,11 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
       user,
       bean: selectedBean,
       bag: selectedBag,
+      bags,
       shots,
       grinders,
       sessions,
       grinderId: gId,
-      doseGrams: parseFloat(dose) || user.defaultDoseGrams,
     }).recommendation;
     setRecommendation(rec);
     // דרגת הטחינה בשלב התוצאות: ברירת מחדל = הדרגה שהוזנה בפועל בשוט

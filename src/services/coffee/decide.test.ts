@@ -641,6 +641,42 @@ describe('strength flips and go-back inside the wall', () => {
   });
 });
 
+describe('a stop move between shots that ask for opposite directions', () => {
+  const at26 = { yieldStopGrams: 26, yieldGrams: 29.5 };
+  const at30 = { yieldStopGrams: 30, yieldGrams: 33.5 };
+  const nothing = { change: { kind: 'repeat' }, reason: 'nothing-left' };
+
+  it('blocks 26 again after thin at 28 turned sour at 26', () => {
+    expect(run(at(29, thin), hist({ ...sour, ...at26 }, thin))).toMatchObject(nothing);
+  });
+  it('blocks 30 again after strong at 28 turned bitter at 30', () => {
+    expect(run(at(29, strong), hist({ ...bitter, ...at30 }, strong))).toMatchObject(nothing);
+  });
+  it('offers again when both ask the same way, or one asks for nothing', () => {
+    const offer = (now: Partial<Shot>, to: Partial<Shot>) =>
+      run(at(29, now), hist(to, now)).change.kind;
+    const flat = { tasteTags: ['flat' as const] };
+    expect(offer(thin, { ...bitter, ...at26 })).toBe('offer-stop');
+    expect(offer(strong, { ...sour, ...at30 })).toBe('offer-stop');
+    expect(offer(thin, { ...flat, ...at26 })).toBe('offer-stop');
+    expect(offer(strong, { ...flat, ...at30 })).toBe('offer-stop');
+    expect(offer(thin, { ...ok, ...at26 })).toBe('offer-stop');
+  });
+  it('still counts a strength flip when the flavour is not balanced', () => {
+    const flipped = { tasteTags: ['flat' as const], strength: 'strong' as const, ...at26 };
+    expect(run(at(29, thin), hist(flipped, thin))).toMatchObject(nothing);
+  });
+  it('reads a direction from strength only when the flavour is balanced', () => {
+    const flat = (strength: 'thin' | 'strong') => ({ tasteTags: ['flat' as const], strength });
+    expect(run(at(29, strong), hist({ ...bitter, ...at30 }, flat('strong'))).change.kind).toBe('offer-stop');
+    expect(run(at(29, thin), hist({ ...sour, ...at26 }, flat('thin'))).change.kind).toBe('offer-stop');
+  });
+  it('leaves grind moves alone', () => {
+    const d = run(at(28, sour), hist({ ...sour, grindSetting: 14 }, thin));
+    expect(d.change).toMatchObject({ kind: 'grind', direction: 'finer' });
+  });
+});
+
 // ---- הולכים אחרי ההמלצות, שוט אחרי שוט ----
 describe('following the advice', () => {
   const TEMP = ['low', 'medium', 'high'] as const;
@@ -664,7 +700,9 @@ describe('following the advice', () => {
       // שניות שוות ערך: מעלת חום ושני גרם בכוס מוסיפים מיצוי
       const error = sec - o.bestSec + 3 * (TEMP.indexOf(temp) - 1) + 1.5 * (stop - 28);
       const tag = error < -1.2 ? 'sour' : error > 1.2 ? 'bitter' : 'balanced';
-      const strength = stop > o.body ? 'thin' : stop < o.body ? 'strong' : 'right';
+      // בכוסות הקצה יש סבילות של גרם
+      const slack = o.body === 26 || o.body === 30 ? 1 : 0;
+      const strength = stop > o.body + slack ? 'thin' : stop < o.body - slack ? 'strong' : 'right';
       const s = shot(10 + n, {
         grindSetting: grind, machineTemp: temp, choked,
         yieldStopGrams: stop, yieldGrams: stop + 3.5,
@@ -704,7 +742,7 @@ describe('following the advice', () => {
       for (const secPerStep of [2, 4, 5]) {
         for (const bestSec of [29, 29 + secPerStep / 2, 27, 33]) {
           for (const marks of [true, false]) {
-            for (const [learned, body] of [true, false].flatMap((l) => [28, 27, 29].map((b) => [l, b] as const))) {
+            for (const [learned, body] of [true, false].flatMap((l) => [28, 27, 29, 26, 30].map((b) => [l, b] as const))) {
               const o = { start, secPerStep, bestSec, marks, learned, body };
               const { settings, change } = follow(o);
               const why = worstPingPong(settings) > 1 ? 'ping-pong'

@@ -284,9 +284,18 @@ export function decide(input: DecideInput): Decision {
       const y = readTaste(b).strength;
       return (x === 'thin' && y === 'strong') || (x === 'strong' && y === 'thin');
     };
+    // לאן השוט מבקש להזיז את העצירה: 1 ארוך יותר, ‎-1 קצר יותר, 0 לשום כיוון
+    const stopWish = (s: Shot) => {
+      const { flavour, strength } = readTaste(s);
+      if (flavour === 'sour') return 1;
+      if (flavour === 'bitter') return -1;
+      if (flavour === 'balanced' && strength === 'strong') return 1;
+      if (flavour === 'balanced' && strength === 'thin') return -1;
+      return 0;
+    };
     // אותה עצירה כבר נוסתה מההגדרות האלה ונכשלה
     if (moved((a, b) => near(a, target.stop) && near(b, to)
-      && (wentWrong(a, b) || strengthFlipped(a, b)))) {
+      && (wentWrong(a, b) || strengthFlipped(a, b) || stopWish(a) * stopWish(b) < 0))) {
       return finish({ kind: 'repeat' }, 'nothing-left');
     }
     if (bag.stopOfferDeclined) return finish({ kind: 'keep' }, 'stop-declined');

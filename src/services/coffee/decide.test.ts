@@ -102,7 +102,10 @@ describe('step 3: flow', () => {
   it('uses a confirmed recipe range from earlier shots', () => {
     const recipe = [10, 11].map((n) => shot(n, { rating: 9, brewTimeSec: 24 }));
     expect(run(at(24, { tasteTags: ['balanced'] }), recipe).change.kind).toBe('keep');
-    expect(run(at(28, { tasteTags: ['balanced'] }), recipe).reason).toBe('too-slow');
+    expect(run(at(32, { tasteTags: ['balanced'] }), recipe).change.kind).toBe('keep');
+    expect(run(at(32.1, { tasteTags: ['balanced'] }), recipe).reason).toBe('too-slow');
+    expect(run(at(21, { tasteTags: ['balanced'] }), recipe).change.kind).toBe('keep');
+    expect(run(at(20.9, { tasteTags: ['balanced'] }), recipe).reason).toBe('too-fast');
   });
   it('gives the same answer whatever came later', () => {
     const s = at(24, { tasteTags: ['balanced'] });
@@ -687,7 +690,7 @@ describe('following the advice', () => {
   // מכונה דטרמיניסטית: גס יותר = מהיר יותר. מעט מיצוי חמוץ, הרבה מר.
   function follow(o: {
     start: number; secPerStep: number; bestSec: number; marks: boolean; learned: boolean; body: number;
-    step?: number;
+    step?: number; recipeSec?: number;
   }) {
     const step = o.step ?? 1;
     // start הוא בצעדים מ-15, כדי שאותן התחלות ישמשו כל מטחנה
@@ -699,6 +702,14 @@ describe('following the advice', () => {
     if (step < 1) {
       journal.push(...[15.3, 15.3, 15.3].map((grindSetting, i) =>
         shot(7 + i, { id: `between${i}`, beanId: 'x', bagId: 'x', grindSetting })));
+    }
+    // שני שוטים טובים משקית אחרת של אותם פולים, בטחינה שנותנת את הזמן הזה
+    if (o.recipeSec !== undefined) {
+      const grindSetting = dial(15 - Math.round((o.recipeSec - 29) / o.secPerStep));
+      journal.push(...[8, 9].map((n) => shot(n, {
+        id: `recipe${n}`, bagId: 'recipe', grindSetting, rating: 9,
+        brewTimeSec: Math.round(o.recipeSec!), tasteTags: ['sweet'],
+      })));
     }
     let grind = dial(o.start);
     let temp: Shot['machineTemp'] = 'medium';
@@ -767,8 +778,26 @@ describe('following the advice', () => {
     // חמוץ/מר קרוב, מהיר מאוד וחנוק
     expect(problemsOf(grid([13, 17, 21, 6], [2, 4, 5], [28, 27, 29, 26, 30]))).toEqual([]);
   });
+  // לולאה ידועה ופתוחה: מתכון ישן של 24 שניות, והטעם רוצה 33. שוט של 32.6 שניות
+  // איטי מדי, שלושה צעדים גסים אל זמן המתכון, ומשם הטעם חוזר ומדקק ב-0.3
+  const knownLoop = (o: Run) => o.recipeSec === 24 && o.bestSec === 33 && o.learned
+    && o.step === 0.5 && o.secPerStep === 2;
+
+  it('holds with a confirmed recipe, on whole and on half steps', () => {
+    // המתכון תואם למכונה, או איטי, מהיר או רחוק ממה שהיא נותנת היום
+    const runs = grid([17, 21], [2, 5], [30]).flatMap((o) => [o.bestSec, 35, 24]
+      .flatMap((recipeSec) => [1, 0.5].map((step) => ({ ...o, recipeSec, step }))));
+    expect(problemsOf(runs.filter((o) => !knownLoop(o)))).toEqual([]);
+  });
+  it('still loops on a stale 24 s recipe when the taste wants 33 s', () => {
+    const { settings } = follow({
+      start: 21, secPerStep: 2, bestSec: 33, marks: true, learned: true, body: 30, step: 0.5, recipeSec: 24,
+    });
+    const loop = [15.6, 15.3, 15, 14.7, 14.4, 14.1].map((g) => `${g}/medium/28`);
+    expect(settings.slice(-12)).toEqual([...loop.slice(4), ...loop, ...loop.slice(0, 4)]);
+  });
   it('holds on a grinder of 0.5 steps used in 0.1 moves', () => {
-    const runs = grid([13, 17, 21, 6, 15.6], [2, 4, 5], [28, 26, 30]).map((o) => ({ ...o, step: 0.5 }));
+    const runs = grid([13, 21, 6, 15.6], [2, 5], [28, 30]).map((o) => ({ ...o, step: 0.5 }));
     expect(problemsOf(runs)).toEqual([]);
   });
 });

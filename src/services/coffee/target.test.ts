@@ -25,8 +25,22 @@ describe('targetFor', () => {
   it('centres on a confirmed recipe, without extra tolerance', () => {
     const recipe = confirmedRecipe([1, 2].map((n) => shot(n, { rating: 9, brewTimeSec: 26 })), 28, 28);
     expect(targetFor(user, bean, recipe)).toMatchObject({
-      minSec: 23, maxSec: 29, aimSec: 26, toleranceSec: 0, source: 'recipe',
+      minSec: 23, maxSec: 32, aimSec: 26, toleranceSec: 0, source: 'recipe',
     });
+  });
+  it('widens a recipe range to hold the whole preferred range', () => {
+    const range = (brewTimeSec: number, over = {}) => {
+      const recipe = confirmedRecipe([1, 2].map((n) => shot(n, { rating: 9, brewTimeSec })), 28, 28);
+      const t = targetFor({ ...user, ...over }, bean, recipe);
+      return [t.minSec, t.maxSec, t.aimSec];
+    };
+    expect(range(35)).toEqual([27, 38, 35]);
+    expect(range(20)).toEqual([17, 32, 20]);
+    expect(range(29.5)).toEqual([26.5, 32.5, 29.5]);
+    expect(range(30)).toEqual([27, 33, 30]);
+    expect(range(29)).toEqual([26, 32, 29]);
+    expect(range(35, { preferredTimeMinSec: 25, preferredTimeMaxSec: 30 })).toEqual([25, 38, 35]);
+    expect(range(20, { preferredTimeMinSec: 25, preferredTimeMaxSec: 40 })).toEqual([17, 40, 20]);
   });
   it('keeps the reference at 28 g for a bean with its own stop', () => {
     const t = targetFor(user, { ...bean, acceptedStopGrams: 30 }, null);

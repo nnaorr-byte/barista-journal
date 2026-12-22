@@ -38,18 +38,19 @@ export function targetFor(
     refStop: user.preferredStopGrams ?? DEFAULT_STOP_GRAMS,
     stop: beanStop(user, bean),
   };
+  const minSec = user.preferredTimeMinSec ?? DEFAULT_TIME_MIN_SEC;
+  const maxSec = user.preferredTimeMaxSec ?? DEFAULT_TIME_MAX_SEC;
   if (recipe) {
     return {
       ...base,
-      minSec: recipe.comparableSec - RECIPE_HALF_RANGE_SEC,
-      maxSec: recipe.comparableSec + RECIPE_HALF_RANGE_SEC,
+      // המתכון מרחיב את הטווח המועדף ולא מחליף אותו
+      minSec: Math.min(recipe.comparableSec - RECIPE_HALF_RANGE_SEC, minSec),
+      maxSec: Math.max(recipe.comparableSec + RECIPE_HALF_RANGE_SEC, maxSec),
       aimSec: recipe.comparableSec,
       toleranceSec: 0,
       source: 'recipe',
     };
   }
-  const minSec = user.preferredTimeMinSec ?? DEFAULT_TIME_MIN_SEC;
-  const maxSec = user.preferredTimeMaxSec ?? DEFAULT_TIME_MAX_SEC;
   return {
     ...base,
     minSec,

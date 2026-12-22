@@ -167,18 +167,26 @@ export interface AiTargets {
   yieldGrams: number;
   grindSetting: number;
   machineTemp?: MachineTempSetting; // יעד טמפרטורה (כשהמוח ממליץ לשנות אותה)
+  stopGrams?: number; // איפה לעצור. חסר = המלצה של המנוע הישן
 }
 
 export interface AiAdvice {
+  engineVersion?: number; // חסר = המנוע הישן
   tone: 'good' | 'warn' | 'bad' | 'info';
   lastShotSummary: string; // 1. סיכום השוט האחרון
   diagnosis: string; // 2. אבחון
-  changeKind: 'none' | 'grind' | 'yield' | 'dose' | 'temp' | 'prep' | 'recipe';
+  // yield, dose, prep, recipe — רק בהמלצות של המנוע הישן
+  // stop, repeat, back — רק במנוע החדש
+  changeKind: 'none' | 'grind' | 'yield' | 'dose' | 'temp' | 'prep' | 'recipe'
+    | 'stop' | 'repeat' | 'back';
   changeLabel: string; // 3. השינוי היחיד
   instruction: string;
   targets: AiTargets; // הפרמטרים המומלצים לשוט הבא
   expectedResult: string; // 4. תוצאה צפויה
-  confidencePct: number; // 5. רמת ביטחון 0–100
+  confidencePct?: number; // רק במנוע הישן
+  confidenceLevel?: 'high' | 'medium' | 'low'; // 5. רמת ביטחון במנוע החדש
+  basis?: string[]; // המדידות שמאחורי ההמלצה
+  stopOffer?: { from: number; to: number } | null; // מחכה לאישור של המשתמש
   confidenceReasons: string[];
   warnings: string[];
   recipeNote: string | null;
@@ -200,13 +208,11 @@ export type DialInStatus = 'active' | 'dialed-in' | 'abandoned';
 //           מהמתכון השמור. רק תאריך הקלייה השתנה, לא הפולים.
 export type DialInKind = 'full' | 'recheck';
 
-// שלבי המדריך. שלב 2 ("הערכת הטעם") הוא פעולה של המשתמש ולא של המנוע,
-// ולכן אינו מצב במכונה — הוא מה שקורה בין 'window' ל-'taste'.
 export type DialInPhase =
-  | 'window' // שלב 1 — טחינה בלבד עד כניסה לחלון הזמן
-  | 'taste' // שלב 3 — כוונון עדין, בעיקר Yield
-  | 'sweet-spot' // שלב 4 — פתיחת טחינה עד שהאיכות יורדת
-  | 'confirm'; // ממתין לאישור המתכון
+  | 'window' // זרימה — טחינה עד שהזמן בטווח
+  | 'taste' // טעם
+  | 'sweet-spot' // רק בסשנים ישנים — השלב בוטל
+  | 'confirm'; // שוט טוב אחד, או מתכון שמחכה לאישור
 
 export interface DialInSession {
   id: ID;
@@ -230,13 +236,13 @@ export interface DialInSession {
 export interface DialInState {
   kind: DialInKind;
   phase: DialInPhase;
-  phaseStep: 1 | 3 | 4; // מספר השלב במדריך (2 הוא פעולת המשתמש)
+  phaseStep: 1 | 2 | 3 | 4; // במנוע החדש 1 עד 3
   phaseLabel: string;
   shotIndex: number; // כמה שוטים נעשו בסשן הזה, כולל הנוכחי
   readyToConfirm: boolean; // יש שוט טוב מספיק — אפשר לאשר את המתכון
-  targetYieldGrams: number;
+  targetYieldGrams?: number; // רק במנוע הישן
   lockedDoseGrams: number;
-  sweetSpotBestShotId: ID | null;
+  sweetSpotBestShotId?: ID | null; // רק במנוע הישן
 }
 
 // --- תמונות מצב אוטומטיות ---

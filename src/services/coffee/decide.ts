@@ -3,16 +3,17 @@ import type {
 } from '../../domain/types';
 import { isAnalyzable } from '../shotFilter';
 import { rateConfidence, type Confidence } from './confidence';
-import { STOP_TOLERANCE, confirmedRecipe, newestFirst, type ConfirmedRecipe } from './consistency';
+import { STOP_TOLERANCE, newestFirst, type ConfirmedRecipe } from './consistency';
+import { sameSetup, targetAt } from './context';
 import {
   flowSize, grindDial, moveGrind, tasteSize, type Direction, type GrindChange,
 } from './grindMove';
 import { learnGrinderResponse, sameNumbering, type GrinderResponse } from './grinderResponse';
 import {
-  basketKey, comparableTime, isPressurized, measuredStop, median, round1, shotMetrics, typicalDrip,
+  comparableTime, isPressurized, measuredStop, median, round1, shotMetrics, typicalDrip,
   type ComparableTime, type ShotMetrics,
 } from './measurements';
-import { beanStop, targetFor, type Target } from './target';
+import type { Target } from './target';
 import { isGoodShot, readTaste } from './taste';
 
 export const ENGINE_VERSION = 3;
@@ -87,14 +88,8 @@ export function decide(input: DecideInput): Decision {
   const inBag = onSetup.filter((s) => s.bagId === shot.bagId && isAnalyzable(s));
   const previous = inBag[0] ?? null;
 
-  // המתכון נקבע משוטים קודמים בלבד: השוט הנשפט לא משפיע על הטווח של עצמו
-  const refStop = targetFor(user, bean, null).refStop;
-  // זמנים ממכונה או מסלסלה אחרת לא ברי השוואה. קיר החניקה נשאר לפולים ולמטחנה
-  const sameGear = (s: Shot) => s.machineId === shot.machineId
-    && basketKey(s.basketType) === basketKey(shot.basketType);
-  const recipe = confirmedRecipe(onSetup.filter(sameGear), beanStop(user, bean), refStop);
-  const target = targetFor(user, bean, recipe);
-  const comparable = comparableTime(shot, refStop);
+  const { recipe, target, comparable } = targetAt(shot, input.shots, user, bean, grinder);
+  const refStop = target.refStop;
   const response = learnGrinderResponse([...comparableDial, shot], grinder, bags, refStop);
   const drip = typicalDrip([...prior, shot], shot.machineId, shot.basketType);
   const usualDose = recipe?.dose
@@ -123,9 +118,9 @@ export function decide(input: DecideInput): Decision {
       grind: back?.grindSetting ?? (change.kind === 'grind' ? change.to : shot.grindSetting),
       temp: back?.machineTemp ?? (change.kind === 'temp' ? change.to : shot.machineTemp),
     };
-    // סלסלה מלחיצה היא תמיד סלסלה אחרת מהרגילה, ולכן sameGear מסנן גם אותה
+    // סלסלה מלחיצה היא תמיד סלסלה אחרת מהרגילה, ולכן sameSetup מסנן גם אותה
     const comparableShots = [shot, ...inBag]
-      .filter((s) => sameGear(s) && comparableTime(s, refStop).status === 'ok').length;
+      .filter((s) => sameSetup(s, shot, grinder) && comparableTime(s, refStop).status === 'ok').length;
     return {
       engineVersion: ENGINE_VERSION,
       change,
@@ -270,6 +265,9 @@ export function decide(input: DecideInput): Decision {
       ? Math.min(limit, target.stop + STOP_MOVE)
       : Math.max(limit, target.stop - STOP_MOVE);
     const stop = measuredStop(shot);
+    const missed = stop !== null && Math.abs(stop - target.stop) > STOP_TOLERANCE + EPS;
+    // העצירה של הפולים זזה אחרי השוט הזה, או שהיא הוחמצה: קודם בודקים אותה
+    if (missed && !bag.stopOfferDeclined) return finish({ kind: 'repeat' }, 'stop-missed');
     // אין עצירה שזזה בכיוון המבוקש
     if ((to - target.stop) * delta < EPS) return finish({ kind: 'repeat' }, 'nothing-left');
     const near = (s: Shot, grams: number) => {
@@ -301,9 +299,6 @@ export function decide(input: DecideInput): Decision {
       return finish({ kind: taste.flavour === 'balanced' ? 'keep' : 'repeat' }, 'stop-declined');
     }
     if (stop === null) return finish({ kind: 'repeat' }, 'measure-stop-first');
-    if (Math.abs(stop - target.stop) > STOP_TOLERANCE + EPS) {
-      return finish({ kind: 'repeat' }, 'stop-missed');
-    }
     return finish({ kind: 'offer-stop', from: target.stop, to }, reason);
   };
 

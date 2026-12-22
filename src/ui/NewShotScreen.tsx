@@ -1132,7 +1132,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
           <div className="coach-section">
             <div className="coach-label">5 · רמת ביטחון: {advice.confidencePct}%</div>
             <div className="conf-bar" dir="ltr" aria-hidden="true">
-              <div className="conf-bar-fill" style={{ transform: `scaleX(${advice.confidencePct / 100})` }} />
+              <div className="conf-bar-fill" style={{ transform: `scaleX(${(advice.confidencePct ?? 0) / 100})` }} />
             </div>
             {advice.confidenceReasons.map((r, i) => (
               <p key={i} className="muted small" style={{ margin: '3px 0' }}>• {r}</p>

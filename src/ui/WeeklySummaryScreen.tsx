@@ -3,9 +3,10 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { weeklySummary, weeksBackWithData, TARGET_RATING } from '../services/stats';
 import { makeInRange } from '../services/coffee/context';
+import { DEFAULT_STOP_GRAMS } from '../services/coffee/target';
 import { shotRatio } from '../domain/types';
 import { CountUp, ScreenSkeleton, StatTile } from './components';
-import { formatDateTime, ratingClass, shotWeights } from './labels';
+import { formatDateTime, ratingClass, shotsText, shotWeights } from './labels';
 import { BulbIcon, ChartIcon, TargetIcon, TrendIcon, TrophyIcon } from './icons';
 
 // ===== סיכום שבועי =====
@@ -46,6 +47,7 @@ export function WeeklySummaryScreen() {
   const maxBack = weeksBackWithData(shots);
   const wk = weeklySummary(shots, offset, makeInRange(user, beans, grinders, shots));
   const unmeasured = wk.count - wk.measurable;
+  const refStop = user?.preferredStopGrams ?? DEFAULT_STOP_GRAMS;
   const diff = wk.avgRating !== null && wk.prevAvg !== null
     ? Math.round((wk.avgRating - wk.prevAvg) * 10) / 10
     : null;
@@ -72,13 +74,13 @@ export function WeeklySummaryScreen() {
   const pulseNote =
     wk.inTargetPct === null
       ? ''
-      : wk.inTargetPct >= 60
+      : wk.inTargetPct >= 60 && wk.measurable * 2 >= wk.count
         ? 'יד יציבה — רוב השוטים שלך נוחתים בול. זו הרמה של בריסטה עקבי.'
         : pulseDiff !== null && pulseDiff >= 10
           ? 'העקביות שלך בעלייה — ממשיכים באותה הכנה.'
           : pulseDiff !== null && pulseDiff <= -10
             ? 'ירידה בעקביות — שווה לחזור להכנה מוקפדת (WDT, טמפינג ישר) לפני ניסויים.'
-            : 'כל שוט בטווח שלך עם דירוג 8+ מעלה את המספר הזה.';
+            : 'כל שוט בטווח היעד מעלה את המספר הזה.';
 
   const ringValue = wk.avgRating ?? 0;
   const dash = (ringValue / 10) * RING_C;
@@ -157,22 +159,32 @@ export function WeeklySummaryScreen() {
       </div>
 
       {/* הדופק שלך — טרנד עקביות מול השבוע שעבר */}
-      {wk.inTargetPct !== null && (
+      {wk.count > 0 && (
         <div className="card">
           <h2><TargetIcon size={20} /> הדופק שלך</h2>
-          <p className="small" style={{ margin: '2px 0 8px' }}>
-            <b>{wk.inTargetPct}%</b> מהשוטים השבוע היו בטווח היעד
-            {' '}({wk.inTargetCount} מתוך {wk.measurable}): הזמן בטווח שלך <b>וגם</b> דירוג {TARGET_RATING}+.
-            {unmeasured > 0 && ` ${unmeasured} שוטים לא נספרו, כי אין איך להשוות את הזמן שלהם.`}
-            {pulseDiff !== null && pulseDiff !== 0 && (
-              <b style={{ color: pulseDiff > 0 ? 'var(--good)' : 'var(--warn)' }}>
-                {' '}{pulseDiff > 0 ? '‎↑' : '‎↓'}{Math.abs(pulseDiff)} נק' מול שבוע שעבר.
-              </b>
-            )}
-          </p>
-          <p className="muted small" style={{ margin: 0 }}>
-            {pulseNote}
-          </p>
+          {wk.inTargetPct === null ? (
+            <p className="small" style={{ margin: 0 }}>
+              אי אפשר לשפוט את הזמן של השוטים השבוע, כי לא נרשם בהם משקל עצירה שאפשר להשוות.
+            </p>
+          ) : (
+            <>
+              <p className="small" style={{ margin: '2px 0 8px' }}>
+                <b>{wk.inTargetPct}%</b> מהשוטים שאפשר היה לשפוט השבוע היו בטווח היעד
+                {' '}({wk.inTargetCount} מתוך {wk.measurable}): הזמן, מתוקן ל-{refStop} גרם, בטווח שלך עם סטייה של עד 2 שניות או בטווח של מתכון מאושר, <b>וגם</b> דירוג {TARGET_RATING}+.
+                {unmeasured > 0 && ` ${shotsText(unmeasured)} ${unmeasured === 1
+                  ? 'לא נספר, כי אין איך להשוות את הזמן שלו.'
+                  : 'לא נספרו, כי אין איך להשוות את הזמן שלהם.'}`}
+                {pulseDiff !== null && pulseDiff !== 0 && (
+                  <b style={{ color: pulseDiff > 0 ? 'var(--good)' : 'var(--warn)' }}>
+                    {' '}{pulseDiff > 0 ? '‎↑' : '‎↓'}{Math.abs(pulseDiff)} נק' מול שבוע שעבר.
+                  </b>
+                )}
+              </p>
+              <p className="muted small" style={{ margin: 0 }}>
+                {pulseNote}
+              </p>
+            </>
+          )}
         </div>
       )}
 

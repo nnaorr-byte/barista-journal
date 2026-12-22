@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { averageFlow, bagAgingSlope, comparableSec, latestPrepSpread, timeBands } from './summary';
+import { averageFlow, bagAgingSlope, comparableSec, latestPrepSpread, timeBands, timedShots } from './summary';
 import { bag, grinder, shot, user } from './testData';
 
 describe('latestPrepSpread', () => {
@@ -58,6 +58,20 @@ describe('averageFlow', () => {
     ]);
     expect(result).toEqual({ flow: 1.5, missing: 1 });
     expect(averageFlow([])).toEqual({ flow: null, missing: 0 });
+  });
+});
+
+describe('timedShots', () => {
+  it('gives the corrected times and counts the shots left out', () => {
+    const result = timedShots([
+      shot(1, { yieldStopGrams: 28, brewTimeSec: 28 }), shot(2, { yieldStopGrams: 25, yieldGrams: 29, brewTimeSec: 25 }),
+      shot(3, { yieldStopGrams: null }), shot(4, { basketType: 'Pressurized' }),
+    ], 28);
+    expect(result.missing).toBe(2);
+    expect(result.sec).toHaveLength(2);
+    expect(result.sec[0]).toBeCloseTo(28);
+    expect(result.sec[1]).toBeCloseTo(6 + 19 * (28 / 25));
+    expect(timedShots([], 28)).toEqual({ sec: [], missing: 0 });
   });
 });
 

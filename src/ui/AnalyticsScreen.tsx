@@ -11,11 +11,11 @@ import { computeWinningWindow, shotAgeRatings } from '../services/freshness';
 import { auditAllAdvice, summarizeAudit } from '../services/adviceAudit';
 import { ENGINE_VERSION } from '../services/coffee/decide';
 import { sameNumbering } from '../services/coffee/grinderResponse';
-import { averageFlow, comparableSec, latestPrepSpread, timeBands } from '../services/coffee/summary';
+import { averageFlow, comparableSec, latestPrepSpread, timeBands, timedShots } from '../services/coffee/summary';
 import { DEFAULT_STOP_GRAMS, DEFAULT_TIME_MAX_SEC, DEFAULT_TIME_MIN_SEC } from '../services/coffee/target';
 import { analyzeRecurringProblems } from '../services/recurringProblems';
 import { analyzable } from '../services/shotFilter';
-import { formatDateTime, shotWeights } from './labels';
+import { formatDateTime, shotsText, shotWeights, untimedText } from './labels';
 import { DashboardScreen } from './DashboardScreen';
 import { GrindAnalysisCard } from './GrindAnalysisCard';
 import { BeanIcon, BrainIcon, BulbIcon, ChartIcon, CoinIcon, CupIcon, FlameIcon, GearIcon, GiftIcon, LeafIcon, MedalIcon, ScaleIcon, SettingsIcon, StarIcon, TargetIcon, TasteIcon, TimerIcon, TrendIcon, TrophyIcon } from './icons';
@@ -63,7 +63,9 @@ interface Insight {
 
 // ===== מפת חום: טחינה × זמן — "האזור החם" שלך =====
 // shots: ממטחנה אחת ומספור אחד. הזמן מתוקן לנקודת הייחוס של המשתמש
-function GrindTimeHeatmap({ shots, user }: { shots: Shot[]; user: UserProfile | undefined }) {
+function GrindTimeHeatmap({ shots, grinder, user }: {
+  shots: Shot[]; grinder: Grinder; user: UserProfile | undefined;
+}) {
   const refStop = user?.preferredStopGrams ?? DEFAULT_STOP_GRAMS;
   const bands = timeBands(user);
   const withGrind = shots.flatMap((s) => {
@@ -74,6 +76,7 @@ function GrindTimeHeatmap({ shots, user }: { shots: Shot[]; user: UserProfile | 
 
   const grindValues = [...new Set(withGrind.map((s) => s.grindSetting))].sort((a, b) => b - a);
   if (grindValues.length < 2) return null;
+  const { missing } = timedShots(shots.filter((s) => s.grindSetting > 0), refStop);
 
   const cells = grindValues.map((g) =>
     bands.map((b) => {
@@ -89,6 +92,7 @@ function GrindTimeHeatmap({ shots, user }: { shots: Shot[]; user: UserProfile | 
       <h2><FlameIcon size={20} /> מפת חום: טחינה × זמן</h2>
       <p className="muted small" style={{ marginTop: 0 }}>
         כל תא = דירוג ממוצע. כהה יותר = טעים יותר. הזמן בשניות, מתוקן לעצירה ב-{refStop} גרם.
+        {' '}המטחנה: {grinder.name}.{grinder.dialResetAt && ' רק שוטים מהמספור הנוכחי.'}
       </p>
       <div style={{ overflowX: 'auto' }}>
         <table className="data" style={{ minWidth: 320 }}>
@@ -130,6 +134,7 @@ function GrindTimeHeatmap({ shots, user }: { shots: Shot[]; user: UserProfile | 
           </tbody>
         </table>
       </div>
+      {missing > 0 && <p className="muted small" style={{ marginTop: 8 }}>{untimedText(missing)}</p>}
     </div>
   );
 }
@@ -636,6 +641,8 @@ function RecurringProblemsCard({ shots, beans, bags, grinders }: {
 // מעידות על ההמלצות של היום.
 const MIN_FOLLOWED = 5; // מתחת לזה אחוז הוא רעש, לא רקורד
 
+const changesText = (n: number) => (n === 1 ? 'שינוי אחד' : `${n} שינויים`);
+
 function AdviceReliabilityCard({ shots, grinders, scopeName = null }: {
   shots: Shot[]; grinders: Grinder[]; scopeName?: string | null;
 }) {
@@ -655,17 +662,17 @@ function AdviceReliabilityCard({ shots, grinders, scopeName = null }: {
         </div>
       ) : (
         <p className="small" style={{ margin: '2px 0' }}>
-          במנוע הנוכחי יישמת עד כה {now.followed} שינויים. האחוז יופיע אחרי {MIN_FOLLOWED}.
+          במנוע הנוכחי יישמת עד כה {changesText(now.followed)}. האחוז יופיע אחרי {MIN_FOLLOWED}.
         </p>
       )}
       <p className="muted small" style={{ marginTop: 10 }}>
         נספרים רק שינויים ממשיים: טחינה, טמפרטורה, עצירה או חזרה להגדרות קודמות.
-        {now.kept > 0 && ` ${now.kept} פעמים ההמלצה הייתה לשמור על המתכון ושמרת.`}
-        {now.notFollowed > 0 && ` ${now.notFollowed} שינויים שהומלצו לא יושמו.`}
+        {now.kept > 0 && ` ${now.kept === 1 ? 'פעם אחת' : `${now.kept} פעמים`} ההמלצה הייתה לשמור על המתכון ושמרת.`}
+        {now.notFollowed > 0 && ` ${changesText(now.notFollowed)} ${now.notFollowed === 1 ? 'שהומלץ לא יושם' : 'שהומלצו לא יושמו'}.`}
       </p>
       {old.followed > 0 && (
         <p className="muted small" style={{ marginTop: 6 }}>
-          המנוע הקודם, לא נספר כאן: {old.improved} מתוך {old.followed} שינויים שיישמת שיפרו.
+          המנוע הקודם, לא נספר כאן: {old.improved} מתוך {changesText(old.followed)} שיישמת שיפרו.
         </p>
       )}
     </div>
@@ -742,7 +749,9 @@ export function AnalyticsScreen() {
 
   // KPI
   const avgRating = mean(scoped.map((s) => s.rating));
-  const avgTime = mean(valid.map((s) => s.brewTimeSec));
+  const refStop = user?.preferredStopGrams ?? DEFAULT_STOP_GRAMS;
+  const times = timedShots(valid, refStop);
+  const avgTime = times.sec.length ? mean(times.sec) : null;
   const avgRatio = mean(valid.map((s) => shotRatio(s)));
   const avgDose = mean(valid.map((s) => s.doseGrams));
   const avgYield = mean(valid.map((s) => s.yieldGrams));
@@ -752,24 +761,22 @@ export function AnalyticsScreen() {
   const ratingPoints: Point[] = last30.map((s) => ({ label: dateLabel(s), value: s.rating }));
   const ratingMA = movingAvg(last30.map((s) => s.rating), 5);
   // הזמנים מתוקנים לאותה עצירה, אחרת הרצועה של הטווח לא אומרת עליהם כלום
-  const refStop = user?.preferredStopGrams ?? DEFAULT_STOP_GRAMS;
   const timeMin = user?.preferredTimeMinSec ?? DEFAULT_TIME_MIN_SEC;
   const timeMax = user?.preferredTimeMaxSec ?? DEFAULT_TIME_MAX_SEC;
   const timePoints: Point[] = last30.flatMap((s) => {
     const sec = comparableSec(s, refStop);
     return sec === null ? [] : [{ label: dateLabel(s), value: Math.round(sec * 10) / 10 }];
   });
+  const { missing: untimedPoints } = timedShots(last30, refStop);
   const ratioPoints: Point[] = last30
     .filter((s) => shotRatio(s) > 0)
     .map((s) => ({ label: dateLabel(s), value: Math.round(shotRatio(s) * 100) / 100 }));
 
-  // טחינה — לפי המטחנה עם הכי הרבה שוטים
-  const grinderCounts = new Map<string, number>();
-  for (const s of shots) grinderCounts.set(s.grinderId, (grinderCounts.get(s.grinderId) ?? 0) + 1);
-  const topGrinderId = [...grinderCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-  const topGrinder = grinders.find((g) => g.id === topGrinderId);
+  // טחינה — לפי המטחנה של השוט החדש ביותר בפולים המוצגים
+  const grindGrinderId = scoped[scoped.length - 1]?.grinderId;
+  const grindGrinder = grinders.find((g) => g.id === grindGrinderId);
   const grindShots = scoped
-    .filter((s) => s.grinderId === topGrinderId && s.grindSetting > 0)
+    .filter((s) => s.grinderId === grindGrinderId && s.grindSetting > 0)
     .slice(-30);
   const grindPoints: Point[] = grindShots.map((s) => ({ label: dateLabel(s), value: s.grindSetting }));
   // קווי הפרדה בכל החלפת פולים — כשמציגים הכול, הקפיצה היא פולים חדשים
@@ -778,16 +785,14 @@ export function AnalyticsScreen() {
       const before = grindShots[i - 1];
       if (!before) return null;
       if (s.beanId !== before.beanId) return { index: i, label: beanName(s.beanId) };
-      return topGrinder && !sameNumbering(topGrinder, before.createdAt, s.createdAt)
+      return grindGrinder && !sameNumbering(grindGrinder, before.createdAt, s.createdAt)
         ? { index: i, label: 'מספור חדש' } : null;
     })
     .filter((m): m is { index: number; label: string } => m !== null);
 
-  // מפת החום משווה מספרי טחינה, ולכן רק מטחנה אחת ומספור אחד
-  const newestGrind = grindShots[grindShots.length - 1];
-  const heatShots = topGrinder && newestGrind
-    ? valid.filter((s) => s.grinderId === topGrinderId
-      && sameNumbering(topGrinder, s.createdAt, newestGrind.createdAt))
+  // מפת החום משווה מספרי טחינה, ולכן רק מטחנה אחת והמספור הנוכחי שלה
+  const heatShots = grindGrinder
+    ? valid.filter((s) => s.grinderId === grindGrinderId && sameNumbering(grindGrinder, s.createdAt))
     : [];
 
   // פיזור Dose-Yield
@@ -886,15 +891,20 @@ export function AnalyticsScreen() {
           </h2>
           <div className="stat-grid">
             <StatTile value={<CountUp value={avgRating} decimals={1} />} label="דירוג ממוצע" />
-            <StatTile value={<CountUp value={avgTime} decimals={0} suffix="s" />} label="זמן ממוצע" />
+            <StatTile value={avgTime === null ? '—' : <CountUp value={avgTime} decimals={0} suffix="s" />} label={`זמן ממוצע (ל-${refStop} גרם)`} />
             <StatTile value={<CountUp value={avgRatio} decimals={1} prefix="1:" />} label="יחס ממוצע" />
             <StatTile value={<CountUp value={avgDose} decimals={1} suffix="g" />} label="מנה ממוצעת" />
             <StatTile value={<CountUp value={avgYield} decimals={1} suffix="g" />} label="יוצא בכוס (Yield)" />
             <StatTile value={avgFlow === null ? '—' : <CountUp value={avgFlow} decimals={2} />} label="זרימה (גרם/שנ')" />
           </div>
+          {times.missing > 0 && (
+            <p className="muted small" style={{ marginTop: 8 }}>{untimedText(times.missing)}</p>
+          )}
           {noFlow > 0 && (
             <p className="muted small" style={{ marginTop: 8 }}>
-              {noFlow} שוטים לא נכללו בזרימה, כי משקל העצירה שלהם לא נמדד.
+              {shotsText(noFlow)} {noFlow === 1
+                ? 'לא נכלל בזרימה, כי משקל העצירה שלו לא נמדד.'
+                : 'לא נכללו בזרימה, כי משקל העצירה שלהם לא נמדד.'}
             </p>
           )}
         </div>
@@ -911,15 +921,15 @@ export function AnalyticsScreen() {
                 <StatTile value={<CountUp value={spread.shots} />} label="שוטים זהים" />
               </div>
               <p className="muted small" style={{ marginTop: 10 }}>
-                כמה הזמן זז כשאותה טחינה, מנה, עצירה וטמפרטורה חוזרות באותה שקית, אחרי תיקון לגיל הפולים.
+                בטחינה {spread.grind} ומנה {spread.dose} גרם: כמה הזמן זז כשאותה טחינה, מנה, עצירה וטמפרטורה חוזרות באותה שקית, אחרי תיקון לגיל הפולים, כשאפשר למדוד אותו.
                 {spread.unstable
-                  ? ' זה הרבה. כדאי להקפיד על פיזור אחיד (WDT) והידוק ישר לפני שמשנים הגדרות.'
+                  ? ' זה הרבה. כדאי להקפיד על פיזור אחיד (WDT) והידוק ישר.'
                   : ' זו הכנה יציבה.'}
               </p>
             </>
           ) : (
             <p className="muted small">
-              צריך שישה שוטים באותן הגדרות בשקית אחת כדי למדוד את הפיזור.
+              פיזור ההכנה נמדד על ההגדרות של השוט האחרון שנרשם בו משקל עצירה, ומופיע כשיש באותה שקית שישה שוטים בהגדרות האלה. בסלסלה מלחיצה הוא לא נמדד.
             </p>
           )}
         </div>
@@ -950,13 +960,18 @@ export function AnalyticsScreen() {
       )}
 
       {/* זמן חליטה */}
-      {show('trends') && timePoints.length >= 2 && (
+      {show('trends') && (timePoints.length >= 2 || untimedPoints > 0) && (
         <div className="card">
           <h2><TimerIcon size={20} /> זמן חליטה לאורך זמן</h2>
-          <LineChart points={timePoints} unit="s" band={{ from: timeMin, to: timeMax, label: `הטווח שלך ${timeMin}–${timeMax}` }} />
-          <p className="muted small">
-            הזמנים מתוקנים לעצירה ב-{refStop} גרם, והרצועה היא הטווח שהגדרת. הזמן שנמדד בפועל מופיע ביומן.
-          </p>
+          {timePoints.length >= 2 && (
+            <>
+              <LineChart points={timePoints} unit="s" band={{ from: timeMin, to: timeMax, label: `הטווח שלך ${timeMin}–${timeMax}` }} />
+              <p className="muted small">
+                הזמנים מתוקנים לעצירה ב-{refStop} גרם, והרצועה היא הטווח שהגדרת. הזמן שנמדד בפועל מופיע ביומן.
+              </p>
+            </>
+          )}
+          {untimedPoints > 0 && <p className="muted small">{untimedText(untimedPoints)}</p>}
         </div>
       )}
 
@@ -969,9 +984,9 @@ export function AnalyticsScreen() {
       )}
 
       {/* דרגת טחינה */}
-      {show('trends') && grindPoints.length >= 2 && topGrinder && (
+      {show('trends') && grindPoints.length >= 2 && grindGrinder && (
         <div className="card">
-          <h2><GearIcon size={20} /> דרגת טחינה לאורך זמן — {topGrinder.name}</h2>
+          <h2><GearIcon size={20} /> דרגת טחינה לאורך זמן — {grindGrinder.name}</h2>
           <LineChart points={grindPoints} markers={grindMarkers} />
           <p className="muted small">
             מסע הכיול שלך: שינויי הטחינה מספרים איך התאמת את עצמך לפולים ולטריות שלהם.
@@ -993,7 +1008,7 @@ export function AnalyticsScreen() {
       )}
 
       {/* מפת חום: טחינה × זמן */}
-      {show('quality') && <GrindTimeHeatmap shots={heatShots} user={user} />}
+      {show('quality') && grindGrinder && <GrindTimeHeatmap shots={heatShots} grinder={grindGrinder} user={user} />}
 
       {/* עקומת הטריות: דירוג מול גיל קלייה — גלובלית בכוונה, היא לומדת עליך */}
       {show('trends') && <FreshnessCurve shots={shots} bags={bags} allTime={!!scopeId} />}

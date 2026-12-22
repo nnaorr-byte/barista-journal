@@ -58,6 +58,15 @@ export function roastLabel(level: RoastLevel): string {
   return ROAST_LEVELS.find((r) => r.value === level)?.label ?? level;
 }
 
+export function shotsText(n: number): string {
+  return n === 1 ? 'שוט אחד' : `${n} שוטים`;
+}
+
+// שוטים שנשארו מחוץ לחישוב זמן
+export function untimedText(n: number): string {
+  return `${shotsText(n)} ${n === 1 ? 'לא נכלל' : 'לא נכללו'} בזמן, כי אין איך להשוות אותו.`;
+}
+
 // המנוע החדש נותן שלוש רמות, המלצות ישנות נשמרו עם אחוז
 export function confidenceText(a: Pick<AiAdvice, 'confidenceLevel' | 'confidencePct'>): string {
   switch (a.confidenceLevel) {

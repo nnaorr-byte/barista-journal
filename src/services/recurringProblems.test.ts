@@ -22,6 +22,29 @@ describe('analyzeRecurringProblems', () => {
       { strength: 'strong' }, {}, {}]);
     expect(problems.map((p) => [p.kind, p.count])).toEqual([['watery', 3], ['strong', 3]]);
   });
+  const attemptsOf = (over: Parameters<typeof shot>[1][], kind: string) =>
+    run(over).find((p) => p.kind === kind)!.fixes.map((f) => [f.attempts, f.resolved]);
+  it('does not call an unanswered strength question solved', () => {
+    for (const [kind, strength] of [['strong', 'strong'], ['watery', 'thin']] as const) {
+      const hit = { strength };
+      expect(attemptsOf([hit, {}, hit, {}, hit, {}, {}, {}], kind)).toEqual([]);
+      expect(attemptsOf([hit, { strength: 'right' }, hit, {}, hit, {}, {}, {}], kind)).toEqual([[1, 1]]);
+    }
+  });
+  it('takes the old watery tag as an answer about strength', () => {
+    const old = { tasteTags: ['watery' as const] };
+    expect(attemptsOf([{ strength: 'strong' }, old, { strength: 'strong' }, {}, { strength: 'strong' }, {}, {}, {}], 'strong'))
+      .toEqual([[1, 1]]);
+    expect(attemptsOf([{ strength: 'thin' }, old, {}, { strength: 'thin' }, {}, {}, {}, {}], 'watery'))
+      .toEqual([[1, 0]]);
+  });
+  it('counts strength also on a shot that is sour and bitter', () => {
+    const both = { tasteTags: ['sour' as const, 'bitter' as const] };
+    const strong = { ...both, strength: 'strong' as const };
+    const thin = { ...both, strength: 'thin' as const };
+    const problems = run([strong, strong, strong, thin, thin, thin, {}, {}]);
+    expect(problems.map((p) => [p.kind, p.count])).toEqual([['channeling', 6], ['watery', 3], ['strong', 3]]);
+  });
   it('a new dial numbering is not a grind change', () => {
     const sour = { tasteTags: ['sour' as const], grindSetting: 3 };
     const shots = [sour, sour, sour, { grindSetting: 9 }, { grindSetting: 9 }, { grindSetting: 9 }, { grindSetting: 9 }, { grindSetting: 9 }];

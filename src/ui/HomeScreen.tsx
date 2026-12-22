@@ -80,8 +80,7 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
   const greeting = timeGreeting(user?.name);
 
   // באנר הסיכום השבועי (וריאציה C מהפרוטוטייפ) — שקט, מעל ההמלצה
-  // חלון היעד לכל שוט נגזר מהפולים והקלייה שלו, לא מקבוע גלובלי
-  // אותו resolver כמו במסך הסיכום, כדי ששני המסכים לא יחשבו את אותו מדד אחרת
+  // כאן מוצגים רק מספר השוטים והדירוגים, ולכן לא צריך טווח יעד
   const week = weeklySummary(shots);
   const weekDiff = week.avgRating !== null && week.prevAvg !== null
     ? Math.round((week.avgRating - week.prevAvg) * 10) / 10
@@ -576,13 +575,15 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
             ? `בטחינה ${spread.grind} ומנה ${spread.dose} גרם: הזמן של ${spread.shots} שוטים באותן הגדרות נע ב-±${spread.sdSec.toFixed(1)} שניות (סטיית תקן). ${spread.unstable
               ? 'זה הרבה: כדאי להקפיד על פיזור אחיד והידוק ישר.'
               : 'זו הכנה יציבה.'}`
-            : 'פיזור ההכנה נמדד על ההגדרות של השוט האחרון שנרשם בו משקל עצירה, ומופיע כשיש באותה שקית שישה שוטים בהגדרות האלה.'}
+            : 'פיזור ההכנה נמדד על ההגדרות של השוט האחרון בשקית הנוכחית שנרשם בו משקל עצירה, ומופיע כשיש בשקית הזו שישה שוטים בהגדרות האלה. בסלסלה מלחיצה הוא לא נמדד.'}
         </p>
         {agingSlope?.measured && (
           <p className="muted small" style={{ marginTop: 6 }}>
             {agingSlope.meaningful
-              ? `הפולים בשקית הזו מזיזים את הזמן ב-${Math.abs(agingSlope.secPerDay)} שניות ליום${agingSlope.secPerDay < 0 ? ' כלפי מטה' : ' כלפי מעלה'} סביב יום ${activeBagAge}. זה הגזים, לא אתה.`
-              : 'הזמן בשקית הזו לא נודד עם הגיל — הגזים כבר יצאו. כל שינוי בזמן הוא ההכנה.'}
+              ? `הפולים בשקית הזו מזיזים את הזמן ב-${Math.abs(agingSlope.secPerDay)} שניות ליום${agingSlope.secPerDay < 0 ? ' כלפי מטה' : ' כלפי מעלה'} סביב יום ${activeBagAge}.`
+              : Math.abs(agingSlope.secPerDay) < 0.3
+                ? 'הזמן בשקית הזו לא נודד עם הגיל. שינוי בזמן הוא מההגדרות או מההכנה.'
+                : 'עדיין אי אפשר להפריד בין השפעת הגיל לבין ההכנה.'}
           </p>
         )}
         {trend.direction !== 'insufficient' && (

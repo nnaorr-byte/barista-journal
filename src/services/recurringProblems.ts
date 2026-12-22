@@ -88,12 +88,17 @@ function roastAgeBucket(days: number | null): string | null {
 function hasProblem(s: Shot, kind: ProblemKind): boolean {
   const tags = new Set<TasteTag>(s.tasteTags);
   if (kind === 'channeling') return tags.has('sour') && tags.has('bitter');
-  // חמוץ+מר יחד מסווג כתיעול ולא כחמיצות/מרירות נפרדות — כמו במוח
-  if (tags.has('sour') && tags.has('bitter')) return false;
   // העוצמה נרשמת היום בשאלה נפרדת. "מימי" הוא התגית הישנה שלה
   if (kind === 'strong') return s.strength === 'strong';
   if (kind === 'watery') return s.strength ? s.strength === 'thin' : tags.has('watery');
+  // חמוץ+מר יחד מסווג כתיעול ולא כחמיצות/מרירות נפרדות — כמו במוח
+  if (tags.has('sour') && tags.has('bitter')) return false;
   return tags.has(kind);
+}
+
+// שאלת העוצמה שלא נענתה אינה אומרת שהבעיה נפתרה
+function isUnanswered(s: Shot, kind: ProblemKind): boolean {
+  return (kind === 'strong' || kind === 'watery') && !s.strength && !s.tasteTags.includes('watery');
 }
 
 // מה שונה בין שני שוטים עוקבים
@@ -196,7 +201,7 @@ export function analyzeRecurringProblems(params: {
     const attempts = new Map<FixKind, { attempts: number; resolved: number }>();
     for (const s of hits) {
       const next = nextOf.get(s.id);
-      if (!next) continue;
+      if (!next || isUnanswered(next, kind)) continue;
       const fix = detectFix(s, next);
       const rec = attempts.get(fix) ?? { attempts: 0, resolved: 0 };
       rec.attempts += 1;

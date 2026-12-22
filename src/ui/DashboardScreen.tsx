@@ -2,11 +2,13 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { compareBeans, monthlyBreakdown, topShots, ratingTrend } from '../services/stats';
 import { computeInsights } from '../services/learning';
+import { timedShots } from '../services/coffee/summary';
 import { DEFAULT_STOP_GRAMS } from '../services/coffee/target';
+import { analyzable } from '../services/shotFilter';
 import { shotRatio, type RoastLevel, type Shot } from '../domain/types';
 import { BarChart, type Point } from './charts';
 import { CountUp, StatTile, EmptyState, ScreenSkeleton } from './components';
-import { TASTE_LABELS, formatDateTime, ratingClass, roastLabel, shotWeights } from './labels';
+import { TASTE_LABELS, formatDateTime, ratingClass, roastLabel, shotWeights, untimedText } from './labels';
 import { BeanIcon, CalendarIcon, ChartIcon, FlameIcon, GearIcon, TasteIcon, TrendDownIcon, TrendIcon, TrophyIcon } from './icons';
 
 // "מבט על" — נטמע כקטגוריה בתוך מסך הניתוח (AnalyticsScreen);
@@ -48,6 +50,7 @@ export function DashboardScreen({ beanId = '' }: { beanId?: string }) {
   const roastMap = new Map<string, RoastLevel>(beans.map((b) => [b.id, b.roastLevel]));
   const newestFirst = [...shots].reverse();
   const insights = computeInsights(shots, roastMap, refStop);
+  const { missing: untimed } = timedShots(analyzable(shots), refStop);
   const trend = ratingTrend(newestFirst);
 
   const beanComparison = compareBeans(beans, shots);
@@ -90,6 +93,9 @@ export function DashboardScreen({ beanId = '' }: { beanId?: string }) {
             label={`הזמן המנצח שלי (ל-${refStop} גרם)`}
           />
         </div>
+        {untimed > 0 && (
+          <p className="muted small" style={{ marginTop: 8 }}>{untimedText(untimed)}</p>
+        )}
         {trend.direction !== 'insufficient' && (
           <p className="muted small" style={{ marginTop: 8, display: 'flex', gap: 7, alignItems: 'center' }}>
             {trend.direction === 'up' && <><TrendIcon size={17} strokeWidth={2} /> <span>מגמה חיובית: {trend.previousAvg.toFixed(1)} ← {trend.recentAvg.toFixed(1)}</span></>}

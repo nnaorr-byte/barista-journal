@@ -31,6 +31,12 @@ export function comparableSec(shot: Shot, refStop: number): number | null {
   return c.status === 'ok' || c.status === 'too-fast' ? c.sec : null;
 }
 
+// הזמנים שאפשר להשוות, וכמה שוטים נשארו בחוץ
+export function timedShots(shots: Shot[], refStop: number): { sec: number[]; missing: number } {
+  const sec = shots.map((s) => comparableSec(s, refStop)).filter((t): t is number => t !== null);
+  return { sec, missing: shots.length - sec.length };
+}
+
 // כמה שניות ביום הזמן נודד בשקית הזו, סביב הגיל הנוכחי. הזמנים מתוקנים
 // לאותה עצירה, ורק ממטחנה אחת ומספור אחד: אחרת הנדידה אינה של הפולים
 export function bagAgingSlope(

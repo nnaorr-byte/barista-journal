@@ -2,17 +2,20 @@ import { useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { computeInsights } from '../services/learning';
-import { confidenceLabel, daysSince } from '../services/recommendation';
+import { daysSince } from '../services/dates';
 import { computeMaintenanceStatus } from '../services/maintenance';
 import { computeBackupStatus, shareBackup } from '../services/importExport';
 import { AGED_OPTIMAL_DAYS, computeFreshness, computeWinningWindow } from '../services/freshness';
 import { computeBagUsage, ratingTrend, weeklySummary } from '../services/stats';
-import { computeAgingSlope, computePrepTightness, computeRepeatability, prepTightnessTrend } from '../services/aging';
+import { computeAgingSlope } from '../services/aging';
+import { latestPrepSpread } from '../services/coffee/summary';
+import { DEFAULT_STOP_GRAMS } from '../services/coffee/target';
 import { makePersonalWindowResolver } from '../services/targetWindow';
 import { nextShotRecommendation } from '../services/nextShot';
 import type { RoastLevel, Shot } from '../domain/types';
+import { AdviceBasis, StopOffer } from './AdviceParts';
 import { CountUp, DialInLadder, StatTile, EmptyState, ScreenSkeleton, useRevealOnView } from './components';
-import { ratingClass } from './labels';
+import { confidenceText, ratingClass } from './labels';
 import { BeanIcon, ChevronDownIcon, CupIcon, LeafIcon, SaveIcon, SoapIcon, TargetIcon, TrendDownIcon, TrendIcon, WarnIcon } from './icons';
 import type { Screen } from '../App';
 
@@ -128,6 +131,7 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
     : null;
 
   const recommendation = next?.recommendation ?? null;
+  const advice = next?.advice ?? null;
   const dialInAdvice = next?.session ? next.advice : null;
   const dialInState = dialInAdvice?.dialIn ?? null;
   const dialInBean = next?.session ? activeBagBean : null;
@@ -150,9 +154,7 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
   const backupStatus = computeBackupStatus(shots);
 
   // ---- הזדקנות וחזרתיות לשקית הפעילה ----
-  // שני מדדים מאותה מדידה: כמה הזמן נודד בגלל הפולים, וכמה הוא נודד
-  // כשהם לא. השני הוא היחיד שבשליטתך, ולכן הוא שמחליף את "השוט הטוב
-  // ביותר" — מדד פסגה שלא אומר כלום על כמה בקרים יצאו כמו שרצית.
+  // כמה הזמן נודד בגלל הפולים, וכמה הוא נודד כשאותן הגדרות חוזרות.
   const activeBagForAge = lastBag && !lastBag.finished ? lastBag : null;
   const activeBagShots = activeBagForAge
     ? shots.filter((s) => s.bagId === activeBagForAge.id)
@@ -161,17 +163,7 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
   const agingSlope = activeBagForAge
     ? computeAgingSlope(activeBagShots, [activeBagForAge], activeBagAge)
     : null;
-  const repeatability = activeBagForAge
-    ? computeRepeatability(activeBagShots, [activeBagForAge], agingSlope)
-    : null;
-  // רמת ההידוק הכללית ומגמתה. הפער של קבוצה אחת רגיש לחריג בודד;
-  // סטיית התקן על כל הקבוצות היא המספר שאמור לרדת כשהפאק משתפר.
-  const tightness = activeBagForAge
-    ? computePrepTightness(activeBagShots, [activeBagForAge], agingSlope)
-    : null;
-  const tightnessTrend = activeBagForAge
-    ? prepTightnessTrend(activeBagShots, [activeBagForAge])
-    : null;
+  const spread = latestPrepSpread(activeBagShots, bags, grinders);
 
   // התראת טריות: איפה השקית הפעילה ביחס לחלון הטריות.
   // עדיפות לחלון האישי (מההיסטוריה) — אך רק אם הוא סביר (מתחיל עד יום 30).
@@ -525,6 +517,14 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
               )}
             </div>
 
+            {advice && <p className="small" style={{ margin: '0 0 8px' }}>{advice.instruction}</p>}
+            {advice?.stopOffer && activeBag && (
+              <StopOffer
+                key={activeBag.id}
+                offer={advice.stopOffer} bean={activeBagBean} bag={activeBag}
+                fixedStop={user?.preferredStopGrams ?? DEFAULT_STOP_GRAMS}
+              />
+            )}
             <button className="btn block" onClick={() => navigate('new-shot')}>
               <CupIcon size={20} /> התחל שוט חדש
             </button>
@@ -535,16 +535,16 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
                 {recommendation.grindSetting !== null && grindDelta !== 0
                   ? `למה טחינה ${recommendation.grindSetting}?`
                   : 'למה ההמלצה הזו?'}
-                {' · '}{shortConfidence(recommendation.confidence)}
+                {advice && ` · ${confidenceText(advice)}`}
               </summary>
-              {recommendation.reasons[0] && (
-                <p className="muted small" style={{ margin: '0 0 4px' }}>
-                  {recommendation.reasons[0].replace(/^🧠\s*/, '')}
-                </p>
-              )}
-              <p className="muted small" style={{ margin: 0 }}>
-                {confidenceLabel(recommendation.confidence, recommendation.basedOnShots)}
-              </p>
+              {advice ? (
+                <>
+                  <p className="muted small" style={{ margin: '0 0 4px' }}>{advice.diagnosis} {advice.expectedResult}</p>
+                  <AdviceBasis advice={advice} />
+                </>
+              ) : recommendation.reasons.map((r) => (
+                <p key={r} className="muted small" style={{ margin: '0 0 4px' }}>{r}</p>
+              ))}
             </details>
           </>
         ) : (
@@ -567,38 +567,21 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
         <div className="stat-grid cols-3">
           <StatTile value={<CountUp value={insights.shotCount} />} label="שוטים סה״כ" />
           <StatTile
-            value={tightness ? <CountUp value={tightness.stdevSec} decimals={1} prefix="±" /> : '—'}
+            value={spread ? <CountUp value={spread.sdSec} decimals={1} prefix="±" /> : '—'}
             label="פיזור ההכנה (שנ׳)"
           />
           <StatTile
-            value={
-              tightnessTrend
-                ? <CountUp value={tightnessTrend.deltaSec} decimals={1} prefix={tightnessTrend.deltaSec > 0 ? '+' : ''} />
-                : '—'
-            }
-            label={tightnessTrend && tightnessTrend.deltaSec < 0 ? 'מתהדק' : 'שינוי בפיזור'}
+            value={insights.shotCount ? <CountUp value={insights.avgRating} decimals={1} /> : '—'}
+            label="דירוג ממוצע"
           />
         </div>
-        {tightnessTrend && (
-          <p className="small" style={{ marginTop: 10 }}>
-            {tightnessTrend.deltaSec < -0.2
-              ? `ההכנה שלך מתהדקת: הפיזור ירד מ-±${tightnessTrend.previous} ל-±${tightnessTrend.recent} שניות.`
-              : tightnessTrend.deltaSec > 0.2
-                ? `הפיזור גדל מ-±${tightnessTrend.previous} ל-±${tightnessTrend.recent} שניות — שווה לחזור לבסיסי הפאק.`
-                : `הפיזור יציב סביב ±${tightnessTrend.recent} שניות.`}
-          </p>
-        )}
-        {repeatability && (
-          <p className="small" style={{ marginTop: 6 }}>
-            <b>{repeatability.shots} שוטים</b> על טחינה {repeatability.grindSetting} ומנה{' '}
-            {repeatability.doseGrams} גרם — אותן הגדרות בדיוק — נפרשו על{' '}
-            <b>{repeatability.spreadSec} שניות</b>
-            {repeatability.ageAdjusted ? ' (אחרי נטרול הזדקנות הפולים)' : ''}.{' '}
-            {repeatability.spreadSec >= 6
-              ? 'את הפער הזה לא גרמו ההגדרות ולא הפולים — הוא ההכנה.'
-              : 'זה הפיזור הטבעי שלך. כל שיפור מכאן מגיע מהפאק, לא מהמספרים.'}
-          </p>
-        )}
+        <p className="small" style={{ marginTop: 10 }}>
+          {spread
+            ? `${spread.shots} שוטים זהים, באותה טחינה, מנה, עצירה וטמפרטורה, נבדלים ב-±${spread.sdSec.toFixed(1)} שניות. ${spread.unstable
+              ? 'זה הרבה: כדאי לחזור לבסיס — פיזור אחיד והידוק ישר — לפני שמשנים הגדרות.'
+              : 'זו הכנה יציבה.'}`
+            : 'פיזור ההכנה יופיע אחרי שישה שוטים באותן הגדרות בשקית הנוכחית.'}
+        </p>
         {agingSlope?.measured && (
           <p className="muted small" style={{ marginTop: 6 }}>
             {agingSlope.meaningful
@@ -665,16 +648,6 @@ function timeGreeting(name?: string): { main: string; sub: string } {
   if (hour < 15) return { main: `צהריים טובים${who}`, sub: 'הפסקת קפה? הגעת למקום הנכון.' };
   if (hour < 18) return { main: `אחר צהריים טובים${who}`, sub: 'שוט של אחר הצהריים מגיע לך.' };
   return { main: `ערב טוב${who}`, sub: 'שוט ערב — נהנים בכיף, רק שהקפאין לא יעיר אותך.' };
-}
-
-// תווית ביטחון קצרה ל-summary של "למה?" — הניסוח המלא נשאר בתוך הפירוט
-function shortConfidence(c: 'rules' | 'low' | 'medium' | 'high'): string {
-  switch (c) {
-    case 'rules': return 'כללים מקצועיים';
-    case 'low': return 'ביטחון נמוך';
-    case 'medium': return 'ביטחון בינוני';
-    case 'high': return 'ביטחון גבוה';
-  }
 }
 
 function shortMaintLabel(kind: string): string {

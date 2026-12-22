@@ -156,9 +156,7 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
   // ---- הזדקנות וחזרתיות לשקית הפעילה ----
   // כמה הזמן נודד בגלל הפולים, וכמה הוא נודד כשאותן הגדרות חוזרות.
   const activeBagForAge = lastBag && !lastBag.finished ? lastBag : null;
-  const activeBagShots = activeBagForAge
-    ? shots.filter((s) => s.bagId === activeBagForAge.id)
-    : [];
+  const activeBagShots = activeBag ? shots.filter((s) => s.bagId === activeBag.id) : [];
   const activeBagAge = activeBagForAge ? daysSince(activeBagForAge.roastDate) : null;
   const agingSlope = activeBagForAge
     ? computeAgingSlope(activeBagShots, [activeBagForAge], activeBagAge)
@@ -577,10 +575,10 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
         </div>
         <p className="small" style={{ marginTop: 10 }}>
           {spread
-            ? `${spread.shots} שוטים זהים, באותה טחינה, מנה, עצירה וטמפרטורה, נבדלים ב-±${spread.sdSec.toFixed(1)} שניות. ${spread.unstable
-              ? 'זה הרבה: כדאי לחזור לבסיס — פיזור אחיד והידוק ישר — לפני שמשנים הגדרות.'
+            ? `בטחינה ${spread.grind} ומנה ${spread.dose} גרם: הזמן של ${spread.shots} שוטים באותן הגדרות נע ב-±${spread.sdSec.toFixed(1)} שניות (סטיית תקן). ${spread.unstable
+              ? 'זה הרבה: כדאי להקפיד על פיזור אחיד והידוק ישר.'
               : 'זו הכנה יציבה.'}`
-            : 'פיזור ההכנה יופיע אחרי שישה שוטים באותן הגדרות בשקית הנוכחית.'}
+            : 'פיזור ההכנה נמדד על ההגדרות של השוט האחרון שנרשם בו משקל עצירה, ומופיע כשיש באותה שקית שישה שוטים בהגדרות האלה.'}
         </p>
         {agingSlope?.measured && (
           <p className="muted small" style={{ marginTop: 6 }}>

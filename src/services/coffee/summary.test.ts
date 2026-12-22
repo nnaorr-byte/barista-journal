@@ -10,6 +10,15 @@ describe('latestPrepSpread', () => {
     expect(latestPrepSpread([unmeasured, excluded, ...six], [bag], [grinder])).toMatchObject({ shots: 6, unstable: false });
     expect(latestPrepSpread([shot(9, { grindSetting: 12 }), ...six], [bag], [grinder])).toBeNull();
   });
+  it('returns the grind and dose of the last measured shot, rounded', () => {
+    const same = [1, 2, 3, 4, 5].map((i) => shot(i, { grindSetting: 15.126, doseGrams: 16 }));
+    const last = shot(6, { grindSetting: 15.126, doseGrams: 16.14 });
+    expect(latestPrepSpread([last, ...same.reverse()], [bag], [grinder])).toMatchObject({ grind: 15.13, dose: 16.1 });
+  });
+  it('says nothing on a pressurized basket', () => {
+    const pressurized = six.map((s) => ({ ...s, basketType: 'Pressurized' }));
+    expect(latestPrepSpread(pressurized, [bag], [grinder])).toBeNull();
+  });
   it('does not mix the two sides of a dial change', () => {
     const reset = { ...grinder, dialResetAt: shot(4).createdAt };
     expect(latestPrepSpread(six, [bag], [reset])).toBeNull();

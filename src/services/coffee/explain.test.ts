@@ -166,4 +166,35 @@ describe('explain: only what the engine checked', () => {
     expect(advice.basis).toEqual(['16 גרם נכנס · המכונה נחנקה']);
     expect(advice.confidenceReasons[0]).toBe('המכונה נחנקה, ולכן אין זמן ומשקל להשוות.');
   });
+  it('choked at the coarse end of the scale: there is nowhere to grind, so check the dose and the tamp', () => {
+    const extra = 'המטחנה כבר בקצה הגס של הסקאלה: בדוק את כמות הקפה ואת ההידוק.';
+    const choke = { choked: true, brewTimeSec: 0, yieldGrams: 0, yieldStopGrams: null };
+    const atEnd = run({ ...choke, grindSetting: 40 });
+    expect(atEnd.decision).toMatchObject({ reason: 'choked', change: { kind: 'repeat' } });
+    expect(atEnd.advice.instruction).toBe(`חזור על אותן הגדרות ועצור ב-28 גרם. ${extra}`);
+    const withRoom = run(choke);
+    expect(withRoom.decision.change.kind).toBe('grind');
+    expect(withRoom.advice.instruction).not.toContain('בקצה הגס');
+  });
+  it('uneven flow twice shows the target, not a prediction, also with a learned grinder', () => {
+    const { decision, advice } = run({ flowSeen: 'spurting' }, [...learned4, shot(19, { flowSeen: 'spurting' })]);
+    expect(decision).toMatchObject({ reason: 'uneven-flow-twice', change: { kind: 'grind' } });
+    expect(decision.basis.grinder).not.toBeNull();
+    expect(advice.expectedResult).toMatch(/^המטרה: 27–32 שניות עד 28 גרם, /);
+  });
+  it('keep without a measured stop does not say "nothing" or "again"', () => {
+    const { decision, advice } = run({ rating: 9, ...balancedCase, yieldStopGrams: null });
+    expect(decision.change.kind).toBe('keep');
+    expect(advice.instruction).toBe('אל תשנה את ההגדרות. עצור ב-28 גרם.');
+  });
+  it('nothing left for a sour shot names everything that was ruled out', () => {
+    // הזמן בצד האיטי, הטמפרטורה בקצה, והעצירה כבר הוזזה ונוסתה
+    const { decision, advice } = run(
+      { ...sourCase, machineTemp: 'high', brewTimeSec: 34, yieldStopGrams: 30, yieldGrams: 33.5 },
+      [], { acceptedStopGrams: 30 },
+    );
+    expect(decision.reason).toBe('nothing-left');
+    expect(advice.diagnosis).toBe('הטעם: חמוץ. טחינה, טמפרטורה ועצירה כבר נוסו מההגדרות האלה, או שאין להן לאן לזוז.');
+    expect(advice.instruction).toContain('ייתכן שזה האופי של הפולים.');
+  });
 });

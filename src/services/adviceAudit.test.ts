@@ -74,8 +74,13 @@ describe('auditAllAdvice', () => {
   it('leaves out what cannot be judged', () => {
     expect(auditAllAdvice(pair(advice('repeat')), [grinder])).toEqual([]);
     expect(auditAllAdvice(pair(finer, { excluded: true }), [grinder])).toEqual([]);
+    expect(auditAllAdvice(pair(finer, { bagId: 'other' }), [grinder])).toEqual([]);
+    expect(auditAllAdvice(pair(finer, { basketType: 'Pressurized' }), [grinder])).toEqual([]);
     expect(auditAllAdvice(pair(finer), [{ ...grinder, scaleStep: 0.5 }])).toEqual([]);
     expect(auditAllAdvice(pair(finer), [{ ...grinder, dialResetAt: shot(2).createdAt }])).toEqual([]);
+  });
+  it('another spelling of the same basket is still judged', () => {
+    expect(auditAllAdvice(pair(finer, { basketType: 'IMS / מקצועית' }), [grinder])).toHaveLength(1);
   });
   it('leaves out advice for a shot edited since, in both audits', () => {
     const shots = pair({ ...finer, editedAfter: true });

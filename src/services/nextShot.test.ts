@@ -66,7 +66,7 @@ describe('starting point sentence', () => {
     ['a confirmed recipe', [good(1), good(2)],
       'פולים מוכרים: מתחילים מהטחינה ומהטמפרטורה של המתכון המאושר שלהם.'],
     ['a good shot', [good(1), old(2, { grindSetting: 18 })],
-      'פולים מוכרים: מתחילים מהטחינה של השוט הטוב האחרון שלהם.'],
+      'פולים מוכרים: מתחילים מהטחינה של השוט הטוב האחרון שלהם על המטחנה הזו.'],
     ['no good shot', [old(1)],
       'פולים מוכרים: מתחילים מהטחינה האחרונה שלהם על המטחנה הזו.'],
     ['a new bean', [other],
@@ -81,27 +81,50 @@ describe('starting point sentence', () => {
 });
 
 describe('a grinder that moved since the judged shot', () => {
-  const prefix = `ההמלצה נשענת על השוט מ-${new Date(shot(1).createdAt).toLocaleDateString('he-IL')} `
-    + 'בטחינה 15, ולא על השוט האחרון במטחנה. ';
-  const check = (later: Shot, moved: boolean) => {
+  const date = new Date(shot(1).createdAt).toLocaleDateString('he-IL');
+  const byGrind = `ההמלצה נשענת על השוט מ-${date} בטחינה 15, ולא על השוט האחרון במטחנה. `;
+  const byTemp = `ההמלצה נשענת על השוט מ-${date}, בטמפרטורה בינונית, ולא על השוט האחרון במטחנה. `;
+  const check = (later: Shot, prefix: string) => {
     const plain = next([shot(1)]);
     const n = next([shot(1), later], { grinderId: 'g' });
-    const diagnosis = `${moved ? prefix : ''}${plain.advice!.diagnosis}`;
+    const diagnosis = `${prefix}${plain.advice!.diagnosis}`;
     expect(n.judged?.id).toBe('s1');
     expect(n.advice?.diagnosis).toBe(diagnosis);
     expect(n.recommendation.reasons[0]).toBe(`${diagnosis} ${n.advice!.instruction}`);
     expect(n.advice?.targets).toEqual(plain.advice?.targets);
   };
   it('says so after an excluded shot at another grind', () => {
-    check(shot(2, { excluded: true, grindSetting: 12 }), true);
+    check(shot(2, { excluded: true, grindSetting: 12 }), byGrind);
   });
-  it('says so after a shot of another bag, also when only the temperature differs', () => {
-    check(shot(2, { bagId: 'old', beanId: 'other', grindSetting: 12 }), true);
-    check(shot(2, { bagId: 'old', beanId: 'other', machineTemp: 'high' }), true);
+  it('says so after a shot of another bag, by the setting that differs', () => {
+    check(shot(2, { bagId: 'old', beanId: 'other', grindSetting: 12 }), byGrind);
+    check(shot(2, { bagId: 'old', beanId: 'other', grindSetting: 12, machineTemp: 'high' }), byGrind);
+    check(shot(2, { bagId: 'old', beanId: 'other', machineTemp: 'high' }), byTemp);
+  });
+  it('"same settings" starts with turning the grinder back, only when it has moved', () => {
+    const elsewhere = (over: Partial<Shot>) => shot(2, { bagId: 'old', beanId: 'other', ...over });
+    const run = (judged: Shot, later: Shot) => next([judged, later], { grinderId: 'g' });
+    const back = 'כוון את המטחנה בחזרה ל-15. ';
+    const repeat = shot(1); // בלי טעם: חוזרים על אותן הגדרות
+    const keep = shot(1, { rating: 9, tasteTags: ['balanced'] });
+    for (const [judged, kind] of [[repeat, 'repeat'], [keep, 'none']] as const) {
+      const plain = next([judged]).advice!;
+      expect(plain.changeKind).toBe(kind);
+      const moved = run(judged, elsewhere({ grindSetting: 12 }));
+      expect(moved.advice?.instruction).toBe(back + plain.instruction);
+      expect(moved.recommendation.reasons[0]).toContain(back + plain.instruction);
+      expect(run(judged, elsewhere({ machineTemp: 'high' })).advice?.instruction).toBe(plain.instruction);
+    }
+    const third = run(shot(1, { grindSetting: 9.333333 }), elsewhere({}));
+    expect(third.advice?.instruction).toMatch(/^כוון את המטחנה בחזרה ל-9.33. /);
+    // מהלך טחינה כבר אומר לאיזו דרגה לכוון
+    const move = run(shot(1, { brewTimeSec: 15 }), elsewhere({ grindSetting: 12 }));
+    expect(move.advice).toMatchObject({ changeKind: 'grind' });
+    expect(move.advice?.instruction).not.toContain('בחזרה');
   });
   it('says nothing when the grinder stands where the judged shot left it', () => {
-    check(shot(2, { excluded: true }), false);
-    check(shot(2, { bagId: 'old', beanId: 'other', grinderId: 'x', grindSetting: 12 }), false);
+    check(shot(2, { excluded: true }), '');
+    check(shot(2, { bagId: 'old', beanId: 'other', grinderId: 'x', grindSetting: 12 }), '');
     expect(next([shot(1)]).advice?.diagnosis).not.toContain('ההמלצה נשענת');
   });
 });

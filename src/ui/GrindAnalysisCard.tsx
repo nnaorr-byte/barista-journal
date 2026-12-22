@@ -137,7 +137,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
           <p className="muted small" style={{ marginTop: 10 }}>
             {verdict.decisive
               ? `הפער גדול מפי שניים משגיאת המדידה — הוא לא צירוף מקרים.`
-              : `כדי להכריז על מנצחת צריך פער של לפחות ${(2 * verdict.se).toFixed(1)} נקודות (פי שניים משגיאת המדידה) וגם 0.4 לפחות. כאן הוא ${verdict.deltaRating.toFixed(1)}.`}
+              : `כדי להכריז על מנצחת צריך פער של לפחות ${verdict.needed.toFixed(2)} נקודות (פי שניים משגיאת המדידה) וגם 0.4 לפחות. כאן הוא ${verdict.deltaRating.toFixed(1)}.`}
           </p>
         </div>
       )}

@@ -44,7 +44,7 @@ export function roastAgeDays(shot: Shot, bag: Bag | undefined): number | null {
 
 // קיבוץ לפי הגדרות זהות בדיוק. רק בתוך קבוצה כזו אפשר לדעת שהזמן זז
 // מסיבה שאינה שינוי שעשינו בכוונה.
-export function groupBySettings(shots: Shot[], bags: Bag[]): SettingGroup[] {
+function groupBySettings(shots: Shot[], bags: Bag[]): SettingGroup[] {
   const bagMap = new Map(bags.map((b) => [b.id, b]));
   const map = new Map<string, SettingGroup>();
   for (const s of shots) {

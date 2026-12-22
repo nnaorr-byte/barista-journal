@@ -26,8 +26,9 @@ const SE_MULTIPLIER = 2;
 // דרגה נכנסת להשוואה רק עם מספיק שוטים. שני שוטים באותו דירוג נראים
 // כמו מדידה בלי שגיאה, ומכריזים על מנצחת במקרה
 const MIN_SHOTS_PER_GRIND = 3;
-// פיזור הדירוג לחישוב שגיאת התקן לא יורד מזה: שלושה דירוגים זהים אינם מדידה בלי שגיאה
-const MIN_RATING_STDEV = 0.5;
+// פיזור הדירוג לחישוב שגיאת התקן לא יורד מזה: שלושה דירוגים זהים אינם מדידה בלי שגיאה,
+// ושלושה מול שלושה בהפרש של נקודה אחת עדיין לא מכריעים
+const MIN_RATING_STDEV = 0.7;
 // מתחת לזה אחוז ה"בטווח" לא מספיק כדי לקרוא לדרגה עקבית יותר
 const MIN_JUDGED_SHOTS = 3;
 export const NO_RESPONSE_TEXT = 'הקשר בין הטחינה לזמן עדיין לא ברור. צריך לפחות 6 שוטים עם משקל עצירה, '
@@ -96,6 +97,7 @@ export interface GrindVerdict {
   other: number;
   deltaRating: number;
   se: number;
+  needed: number; // הפער שצריך לעבור. לא מעוגל, כדי שלא ייראה שווה לפער שלא הספיק
   bestInTargetPct: number | null;
   otherInTargetPct: number | null;
 }
@@ -357,6 +359,7 @@ function compareTopTwo(rows: GrindRow[]): GrindVerdict | null {
     other: b.grindSetting,
     deltaRating: round1(delta),
     se: round1(se),
+    needed: SE_MULTIPLIER * se,
     bestInTargetPct: a.inTargetPct,
     otherInTargetPct: b.inTargetPct,
   };
@@ -435,12 +438,12 @@ function buildConclusions({
   if (verdict?.decisive) {
     out.push(
       `טחינה ${verdict.best} עדיפה על ${verdict.other} בפער של ${verdict.deltaRating} נקודות — `
-      + `גדול מספיק כדי לא להיות מקרה (שגיאת המדידה ${verdict.se}). זו הדרגה לחזור אליה.`,
+      + `גדול מספיק כדי לא להיות מקרה (פי שניים משגיאת המדידה: ${verdict.needed.toFixed(2)}). זו הדרגה לחזור אליה.`,
     );
   } else if (verdict) {
     out.push(
       `אין הכרעה בין טחינה ${verdict.best} ל-${verdict.other}: ההפרש ${verdict.deltaRating} נקודות `
-      + `קטן מדי מול שגיאת המדידה (${verdict.se}). מהשוטים האלה אי אפשר לדעת אם אחת מהן טובה יותר.`,
+      + `קטן מדי מול פי שניים משגיאת המדידה (${verdict.needed.toFixed(2)}). מהשוטים האלה אי אפשר לדעת אם אחת מהן טובה יותר.`,
     );
   }
 

@@ -1,7 +1,7 @@
 import type { AiAdvice, Grinder, Shot } from '../domain/types';
 import { STOP_TOLERANCE } from './coffee/consistency';
 import { sameNumbering } from './coffee/grinderResponse';
-import { measuredStop } from './coffee/measurements';
+import { basketKey, measuredStop } from './coffee/measurements';
 import { analyzable, isAnalyzable } from './shotFilter';
 
 // ---- תקפות המלצה שנשמרה מול הסקאלה הנוכחית של המטחנה ----
@@ -95,6 +95,8 @@ export function isAdviceFollowed(advice: AiAdvice, shot: Shot, next: Shot): bool
 
 function judge(shot: Shot, advice: AiAdvice, next: Shot, grinder?: Grinder): AdviceOutcome | null {
   if (!MEASURABLE.includes(advice.changeKind) || !shot.rating || !next.rating) return null;
+  // בשקית או בסלסלה אחרת הדירוג משתנה גם בלי קשר להמלצה
+  if (shot.bagId !== next.bagId || basketKey(shot.basketType) !== basketKey(next.basketType)) return null;
   // אחרי שינוי בסקאלה או במספור החוגה, מספר הטחינה שהומלץ כבר לא אומר דבר
   if (ON_THE_DIAL.includes(advice.changeKind)
     && (!isAdviceCurrent(advice, grinder)

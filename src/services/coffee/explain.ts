@@ -11,7 +11,7 @@ const g = (x: number) => String(round1(x));
 // דרגת טחינה בשתי ספרות, כמו שהמנוע מחשב אותה
 const dial = (x: number) => String(round2(x));
 const sec = (x: number) => String(Math.round(x));
-const TEMP: Record<MachineTempSetting, string> = { low: 'נמוכה', medium: 'בינונית', high: 'גבוהה' };
+export const TEMP: Record<MachineTempSetting, string> = { low: 'נמוכה', medium: 'בינונית', high: 'גבוהה' };
 
 // הזמן של השוט הזה אילו נעצר בעצירה של הפולים. null = הזמן לא מעיד על הזרימה
 function timeAtStop(d: Decision, shot: Shot): number | null {
@@ -79,7 +79,12 @@ type Texts = Record<Reason, (shot: Shot, d: Decision) => { why: string; extra?: 
 
 const REASONS: Texts = {
   excluded: () => ({ why: 'השוט סומן כלא מייצג, ולכן לא מסיקים ממנו דבר.' }),
-  choked: (s) => ({ why: `המכונה נחנקה בטחינה ${dial(s.grindSetting)}. זה הקצה הדק של הפולים האלה.` }),
+  choked: (s, d) => ({
+    why: `המכונה נחנקה בטחינה ${dial(s.grindSetting)}. זה הקצה הדק של הפולים האלה.`,
+    // אין לאן לטחון גס יותר, ולכן הסיבה היא כנראה לא הטחינה
+    extra: d.change.kind === 'repeat'
+      ? 'המטחנה כבר בקצה הגס של הסקאלה: בדוק את כמות הקפה ואת ההידוק.' : undefined,
+  }),
   'uneven-flow': () => ({
     why: 'הזרימה התיזה או נטתה לצד אחד, ולכן הזמן והטעם לא מעידים על הטחינה.', extra: PREP,
   }),

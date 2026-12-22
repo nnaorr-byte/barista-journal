@@ -68,10 +68,21 @@ describe('analyzeGrind', () => {
       ...same(1, 3, { grindSetting: 15, brewTimeSec: 29, rating: 9 }),
       ...same(4, 3, { grindSetting: 14, brewTimeSec: 36, rating: other }),
     ])!;
-    expect(pair(8).verdict?.se).toBe(0.4);
-    expect(pair(8).winningTime?.se).toBe(0.4);
+    expect(pair(8).verdict?.se).toBe(0.6);
+    expect(pair(8).winningTime?.se).toBe(0.6);
     expect(pair(8.5).verdict?.decisive).toBe(false);
     expect(pair(8.5).winningTime?.decisive).toBe(false);
+  });
+  it('three ratings against three, one point apart, do not decide', () => {
+    const pair = (other: number) => analyze([
+      ...same(1, 3, { grindSetting: 15, brewTimeSec: 29, rating: 9 }),
+      ...same(4, 3, { grindSetting: 14, brewTimeSec: 36, rating: other }),
+    ])!;
+    expect(pair(8)).toMatchObject({ verdict: { decisive: false }, winningTime: { decisive: false } });
+    expect(pair(7)).toMatchObject({ verdict: { decisive: true }, winningTime: { decisive: true } });
+    expect(pair(8).verdict?.needed).toBeCloseTo(1.1431, 4);
+    expect(pair(8).conclusions.join('\n')).toContain('קטן מדי מול פי שניים משגיאת המדידה (1.14).');
+    expect(pair(7).conclusions.join('\n')).toContain('(פי שניים משגיאת המדידה: 1.14).');
   });
   it('takes the grinder of the newest shot, not the most used one', () => {
     const newer: Grinder = { ...grinder, id: 'n', name: 'Newer' };
@@ -136,7 +147,7 @@ describe('analyzeGrind', () => {
     const out = text([
       ...same(1, 3, { grindSetting: 14, rating: 8 }), ...same(4, 3, { grindSetting: 15, rating: 8 }),
     ]);
-    expect(out).toContain('(0.4). מהשוטים האלה אי אפשר לדעת אם אחת מהן טובה יותר.');
+    expect(out).toContain('(1.14). מהשוטים האלה אי אפשר לדעת אם אחת מהן טובה יותר.');
     expect(out).not.toContain('שתיהן');
     expect(out).toContain('הקשר בין הטחינה לזמן עדיין לא ברור. צריך לפחות 6 שוטים עם משקל עצירה, בשקית אחת ובכמה דרגות טחינה, וגם אז הקשר צריך להיות עקבי.');
     expect(out).not.toContain('בצעדים קטנים');

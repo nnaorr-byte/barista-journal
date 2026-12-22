@@ -19,7 +19,8 @@ export interface TargetAt {
   comparable: ComparableTime;
 }
 
-// היעד שהיה תקף לשוט הזה. נקבע משוטים קודמים בלבד: שוט לא משפיע על הטווח של עצמו
+// היעד לשוט הזה. הטווח נקבע משוטים קודמים בלבד: שוט לא משפיע על הטווח של עצמו.
+// העצירה הקבועה והעצירה שאושרה לפולים הן של היום, גם בשוט ישן
 export function targetAt(
   shot: Shot, shots: Shot[], user: UserProfile, bean: Bean, grinder: Grinder,
 ): TargetAt {

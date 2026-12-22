@@ -18,6 +18,16 @@ const STAGE: Record<Exclude<DialInPhase, 'sweet-spot'>, { step: 1 | 2 | 3; label
   confirm: { step: 3, label: 'שלב 3 מתוך 3 — אישור: שני שוטים טובים באותן הגדרות' },
 };
 
+// התווית לא מבטיחה מה שלא נמדד: בלי זמן להשוות אין "בטווח", ובלי משקל עצירה אין מתכון
+function stageLabel(phase: Exclude<DialInPhase, 'sweet-spot'>, decision: Decision, ready: boolean): string {
+  const { comparable, metrics } = decision.basis;
+  if (phase === 'taste' && comparable.status !== 'ok') return 'שלב 2 מתוך 3 — טעם: מכוונים לפי הטעם';
+  if (phase === 'confirm' && !ready && metrics.stop === null) {
+    return 'שלב 3 מתוך 3 — אישור: שני שוטים טובים באותן הגדרות, עם משקל עצירה';
+  }
+  return STAGE[phase].label;
+}
+
 // מתכון מאושר מתוך שוטי הכיול בלבד. מתכון משקית קודמת לא סוגר כיול של שקית חדשה
 export function sessionRecipe(p: {
   shot: Shot; sessionShots: Shot[]; user: UserProfile; bean: Bean; grinder: Grinder;
@@ -39,7 +49,7 @@ export function dialInState(p: {
     kind: session.kind ?? 'full',
     phase,
     phaseStep: STAGE[phase].step,
-    phaseLabel: STAGE[phase].label,
+    phaseLabel: stageLabel(phase, decision, recipe !== null),
     shotIndex: sessionShots.length,
     readyToConfirm: recipe !== null,
     lockedDoseGrams: decision.next.dose,

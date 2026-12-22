@@ -5,7 +5,7 @@ import { beanNotes } from './beanNotes';
 import { newestFirst } from './coffee/consistency';
 import { decide, type DecideInput } from './coffee/decide';
 import { dialInState, sessionRecipe } from './coffee/dialIn';
-import { explain, rangeText } from './coffee/explain';
+import { explain, rangeText, TEMP } from './coffee/explain';
 import { sameNumbering } from './coffee/grinderResponse';
 import { round1, round2 } from './coffee/measurements';
 import { startRecipe, type StartRecipe, type StartSource } from './coffee/start';
@@ -41,7 +41,7 @@ function startText(start: StartRecipe, beanSeen: boolean): string {
   }
   if (start.source === 'bean') {
     return start.knownGood
-      ? 'פולים מוכרים: מתחילים מהטחינה של השוט הטוב האחרון שלהם.'
+      ? 'פולים מוכרים: מתחילים מהטחינה של השוט הטוב האחרון שלהם על המטחנה הזו.'
       : 'פולים מוכרים: מתחילים מהטחינה האחרונה שלהם על המטחנה הזו.';
   }
   if (start.source === 'grinder') {
@@ -118,16 +118,21 @@ export function nextShotRecommendation(p: {
   const explained = explain({ decision, shot: judged, grinder, dialIn });
   // כשהמטחנה כבר לא עומדת איפה שהשוט הנשפט השאיר אותה, אומרים על מה נשענים
   const latest = shots.find((s) => s.grinderId === grinder.id && sameNumbering(grinder, s.createdAt));
-  const movedSince = !!latest
-    && (latest.grindSetting !== judged.grindSetting || latest.machineTemp !== judged.machineTemp);
+  const grindMoved = !!latest && latest.grindSetting !== judged.grindSetting;
+  const movedSince = grindMoved || (!!latest && latest.machineTemp !== judged.machineTemp);
+  const { next, change } = decision;
+  // "אותן הגדרות" הן של השוט הנשפט, והחוגה כבר לא שם
+  const turnBack = !!latest && (change.kind === 'keep' || change.kind === 'repeat')
+    && next.grind !== latest.grindSetting;
   const advice = movedSince
     ? {
       ...explained,
-      diagnosis: `ההמלצה נשענת על השוט מ-${new Date(judged.createdAt).toLocaleDateString('he-IL')} `
-        + `בטחינה ${round2(judged.grindSetting)}, ולא על השוט האחרון במטחנה. ${explained.diagnosis}`,
+      diagnosis: `ההמלצה נשענת על השוט מ-${new Date(judged.createdAt).toLocaleDateString('he-IL')}`
+        + (grindMoved ? ` בטחינה ${round2(judged.grindSetting)}` : `, בטמפרטורה ${TEMP[judged.machineTemp]}`)
+        + `, ולא על השוט האחרון במטחנה. ${explained.diagnosis}`,
+      instruction: `${turnBack ? `כוון את המטחנה בחזרה ל-${round2(next.grind)}. ` : ''}${explained.instruction}`,
     }
     : explained;
-  const { next } = decision;
   return {
     recommendation: {
       doseGrams: next.dose,

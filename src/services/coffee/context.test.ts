@@ -44,6 +44,7 @@ describe('makeInRange', () => {
     expect(inRange(shot(9, { yieldStopGrams: null }))).toBeNull();
     expect(inRange(shot(9, { basketType: 'Pressurized' }))).toBeNull();
     expect(inRange(shot(9, { beanId: 'gone' }))).toBeNull();
+    expect(inRange(shot(9, { grinderId: 'gone' }))).toBeNull();
     expect(makeInRange(undefined, [bean], [grinder], [])(shot(9))).toBeNull();
   });
   it('counts a shot under 6 s as out of range', () => {

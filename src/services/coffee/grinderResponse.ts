@@ -1,0 +1,57 @@
+import type { Bag, Grinder, Shot } from '../../domain/types';
+import { isAnalyzable } from '../shotFilter';
+import { ageAdjust } from './consistency';
+import { comparableTime, isPressurized, median } from './measurements';
+
+const MIN_SHOTS = 6;
+const MIN_CORRELATION = 0.5;
+const MIN_SEC_PER_STEP = 0.5;
+const DOSE_TOLERANCE = 0.3;
+const EPS = 1e-6;
+
+export interface GrinderResponse {
+  secPerStep: number; // כמה שניות מוסיף צעד אחד דק יותר (מספר נמוך = דק)
+  shots: number;
+}
+
+// רגרסיה בתוך כל שקית, אחרי ניכוי הממוצע שלה, כדי שהבדלים בין פולים
+// לא ייחשבו כהשפעה של הטחינה. null = אין עדיין קשר ברור.
+export function learnGrinderResponse(
+  shots: Shot[], grinder: Grinder, bags: Bag[], refStop: number,
+): GrinderResponse | null {
+  const byBag = new Map<string, { shot: Shot; sec: number }[]>();
+  for (const s of shots) {
+    if (!isAnalyzable(s) || s.grinderId !== grinder.id || isPressurized(s.basketType)) continue;
+    if (s.grindSetting < grinder.scaleMin || s.grindSetting > grinder.scaleMax) continue;
+    const c = comparableTime(s, refStop);
+    if (c.status !== 'ok') continue;
+    byBag.set(s.bagId, [...(byBag.get(s.bagId) ?? []), { shot: s, sec: c.sec }]);
+  }
+
+  let n = 0;
+  let sxx = 0;
+  let sxy = 0;
+  let syy = 0;
+  for (const [bagId, all] of byBag) {
+    const dose = median(all.map((x) => x.shot.doseGrams));
+    const group = all.filter((x) => Math.abs(x.shot.doseGrams - dose) <= DOSE_TOLERANCE + EPS);
+    if (new Set(group.map((x) => x.shot.grindSetting)).size < 2) continue;
+    const secs = ageAdjust(
+      group.map((x) => x.shot), group.map((x) => x.sec), bags.find((b) => b.id === bagId),
+    );
+    const mg = group.reduce((a, x) => a + x.shot.grindSetting, 0) / group.length;
+    const mt = secs.reduce((a, t) => a + t, 0) / secs.length;
+    group.forEach((x, i) => {
+      const dg = x.shot.grindSetting - mg;
+      const dt = secs[i] - mt;
+      sxx += dg * dg;
+      sxy += dg * dt;
+      syy += dt * dt;
+      n++;
+    });
+  }
+  if (n < MIN_SHOTS || sxx <= 0 || syy <= 0) return null;
+  const secPerStep = (-sxy / sxx) * (grinder.scaleStep || 1);
+  const r = sxy / Math.sqrt(sxx * syy);
+  return secPerStep >= MIN_SEC_PER_STEP && r <= -MIN_CORRELATION ? { secPerStep, shots: n } : null;
+}

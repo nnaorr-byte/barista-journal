@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'vitest';
+import { learnGrinderResponse } from './grinderResponse';
+import { bag, grinder, learned4, shot } from './testData';
+
+const learn = (shots = learned4, g = grinder) => learnGrinderResponse(shots, g, [bag], 28);
+
+describe('learnGrinderResponse', () => {
+  it('learns the seconds one finer step adds', () => {
+    expect(learn()?.secPerStep).toBeCloseTo(4);
+    expect(learn()?.shots).toBe(6);
+  });
+  it('scales to the grinder step', () => {
+    expect(learn(learned4, { ...grinder, scaleStep: 0.5 })?.secPerStep).toBeCloseTo(2);
+  });
+  it('needs six shots and two settings', () => {
+    expect(learn(learned4.slice(0, 5))).toBeNull();
+    expect(learn(learned4.map((s) => ({ ...s, grindSetting: 15 })))).toBeNull();
+  });
+  it('rejects an unclear or reversed relationship', () => {
+    expect(learn(learned4.map((s, i) => ({ ...s, brewTimeSec: 25 + (i % 2) * 6 })))).toBeNull();
+    expect(learn(learned4.map((s) => ({ ...s, brewTimeSec: 14 + s.grindSetting })))).toBeNull();
+  });
+  it('does not mistake a slower bag for a grind effect', () => {
+    const shots = Array.from({ length: 8 }, (_, i) => shot(i, {
+      bagId: i < 4 ? 'a' : 'z', grindSetting: i < 4 ? 14 : 16, brewTimeSec: i < 4 ? 34 : 24,
+    }));
+    expect(learn(shots)).toBeNull();
+  });
+  it('ignores the pressurized basket', () => {
+    expect(learn(learned4.map((s) => ({ ...s, basketType: 'Pressurized' })))).toBeNull();
+  });
+});
+
+describe('learnGrinderResponse, edge cases', () => {
+  // 60 s is far off the 4 s-per-step line, so any shot that slips in moves the result
+  const extra = (over: Partial<ReturnType<typeof shot>>, n = 40) =>
+    shot(n, { id: `x${n}`, bagId: 'old', grindSetting: 15, brewTimeSec: 60, ...over });
+
+  it('leaves out excluded and choked shots', () => {
+    const r = learn([...learned4, extra({ excluded: true }, 40), extra({ choked: true }, 41)]);
+    expect(r).toMatchObject({ shots: 6 });
+    expect(r?.secPerStep).toBeCloseTo(4);
+  });
+  it('uses only the grinder it was asked about', () => {
+    expect(learn([...learned4, extra({ grinderId: 'other' })])).toMatchObject({ shots: 6 });
+  });
+  it('ignores settings outside the grinder scale, and keeps the edges', () => {
+    const g = { ...grinder, scaleMin: 14, scaleMax: 16 };
+    const r = learn([...learned4, extra({ grindSetting: 17 }, 40), extra({ grindSetting: 13 }, 41)], g);
+    expect(r).toMatchObject({ shots: 6 });
+    expect(r?.secPerStep).toBeCloseTo(4);
+  });
+  it('keeps shots within 0.3 g of the bag median dose, and drops 0.4 g', () => {
+    // 29 s sits on the line for grind 15, so the shot only changes the count
+    expect(learn([...learned4, extra({ doseGrams: 16.3, brewTimeSec: 29 })])).toMatchObject({ shots: 7 });
+    expect(learn([...learned4, extra({ doseGrams: 16.4, brewTimeSec: 29 })])).toMatchObject({ shots: 6 });
+    // the reference is the median, not the first shot listed
+    expect(learn([extra({ doseGrams: 16.4, brewTimeSec: 29 }), ...learned4])).toMatchObject({ shots: 6 });
+  });
+  it.each([
+    ['not timed', { brewTimeSec: 0 }],
+    ['stop not measured', { yieldStopGrams: null }],
+    ['too fast to compare', { brewTimeSec: 5 }],
+    ['stop too far from 28 g', { yieldStopGrams: 14 }],
+  ])('skips a shot with no comparable time: %s', (_, over) => {
+    expect(learn([...learned4, extra(over)])).toMatchObject({ shots: 6 });
+  });
+  it('compares times at 28 g, not at the stop each shot was pulled to', () => {
+    const at30 = learned4.map((s) => ({
+      ...s, yieldStopGrams: 30, yieldGrams: 33, brewTimeSec: 6 + ((s.brewTimeSec - 6) * 30) / 28,
+    }));
+    expect(learn(at30)?.secPerStep).toBeCloseTo(4);
+  });
+  it('does not count a bag that has only one setting', () => {
+    const solo = Array.from({ length: 8 }, (_, i) => shot(50 + i, {
+      id: `solo${i}`, bagId: 'solo', grindSetting: 15, brewTimeSec: 20 + i * 3,
+    }));
+    expect(learn([...learned4, ...solo])).toMatchObject({ shots: 6 });
+  });
+  it('accepts a correlation of exactly -0.5, and rejects one just weaker', () => {
+    const data = (grinds: number[], times: number[]) => grinds.map((grindSetting, i) =>
+      shot(i, { id: `c${i}`, bagId: 'old', grindSetting, brewTimeSec: times[i] }));
+    const grinds = [14, 14, 15, 15, 16, 16];
+    expect(learn(data(grinds, [29, 33, 31, 29, 28, 30]))).toMatchObject({ shots: 6 });
+    expect(learn(data(grinds, [29, 33, 31, 29, 28, 30.1]))).toBeNull();
+  });
+  it('accepts exactly 0.5 s per step, and rejects less', () => {
+    expect(learn(learned4, { ...grinder, scaleStep: 0.125 })?.secPerStep).toBeCloseTo(0.5);
+    expect(learn(learned4, { ...grinder, scaleStep: 0.1225 })).toBeNull();
+  });
+  it('removes roast-age drift before reading the grind effect', () => {
+    // 9 shots, one a day. Grind cycles 14, 15, 16 and the time drifts +0.5 s a day.
+    const aged = Array.from({ length: 9 }, (_, i) => {
+      const g = 14 + (i % 3);
+      return shot(i, { id: `a${i}`, bagId: 'aged', grindSetting: g, brewTimeSec: 29 + (15 - g) * 4 + 0.5 * i });
+    });
+    const agedBag = { ...bag, id: 'aged', roastDate: '2026-01-01' };
+    expect(learnGrinderResponse(aged, grinder, [agedBag], 28)?.secPerStep).toBeCloseTo(4, 1);
+    // without a roast date the drift cannot be removed, so the grind effect reads low
+    expect(learnGrinderResponse(aged, grinder, [bag], 28)?.secPerStep).toBeCloseTo(3.5, 1);
+  });
+});

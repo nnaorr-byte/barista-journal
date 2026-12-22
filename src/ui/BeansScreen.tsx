@@ -5,6 +5,7 @@ import { bagRepo, beanRepo } from '../db/repositories';
 import { computeBagUsage } from '../services/stats';
 import { computeFreshness, formatDeadline, resolveRoastType } from '../services/freshness';
 import { DEFAULT_STOP_GRAMS } from '../services/coffee/target';
+import { analyzable } from '../services/shotFilter';
 import type { Bag, Bean, RoastLevel, RoastType, Shot } from '../domain/types';
 import { ConfirmButton, CountUp, EmptyState, Field, ScreenSkeleton, StatTile, useRevealOnView } from './components';
 import { ROAST_LEVELS, formatDate, ratingClass } from './labels';
@@ -129,8 +130,9 @@ export function BeansScreen() {
       {activeBeans.map((bean) => {
         const beanBags = bags.filter((b) => b.beanId === bean.id);
         const beanShots = shots.filter((s) => s.beanId === bean.id);
-        const avgRating = beanShots.length
-          ? beanShots.reduce((a, s) => a + s.rating, 0) / beanShots.length
+        const rated = analyzable(beanShots);
+        const avgRating = rated.length
+          ? rated.reduce((a, s) => a + s.rating, 0) / rated.length
           : null;
 
         return (
@@ -325,7 +327,7 @@ function BagFarewell({
 }) {
   const bagShots = shots.filter((s) => s.bagId === bag.id);
   const usage = computeBagUsage(bag, shots);
-  const rated = bagShots.filter((s) => s.rating > 0);
+  const rated = analyzable(bagShots).filter((s) => s.rating > 0);
   const avg = rated.length ? rated.reduce((a, s) => a + s.rating, 0) / rated.length : null;
   const best = rated.length ? [...rated].sort((a, b) => b.rating - a.rating)[0] : null;
   const daysOpen = bag.openDate

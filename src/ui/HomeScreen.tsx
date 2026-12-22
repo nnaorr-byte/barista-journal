@@ -10,6 +10,7 @@ import { computeBagUsage, ratingTrend, weeklySummary } from '../services/stats';
 import { bagAgingSlope, latestPrepSpread } from '../services/coffee/summary';
 import { DEFAULT_STOP_GRAMS } from '../services/coffee/target';
 import { nextShotRecommendation } from '../services/nextShot';
+import { analyzable } from '../services/shotFilter';
 import type { RoastLevel, Shot } from '../domain/types';
 import { AdviceBasis, StopOffer } from './AdviceParts';
 import { CountUp, DialInLadder, StatTile, EmptyState, ScreenSkeleton, useRevealOnView } from './components';
@@ -603,14 +604,15 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
             const bean = beanMap.get(id);
             if (!bean) return null;
             const beanShots = shots.filter((s) => s.beanId === id);
-            const avg = beanShots.reduce((a, s) => a + s.rating, 0) / beanShots.length;
+            const rated = analyzable(beanShots);
+            const avg = rated.length ? rated.reduce((a, s) => a + s.rating, 0) / rated.length : null;
             return (
               <div key={id} className="shot-item" onClick={() => navigate('beans')}>
                 <div style={{ flex: 1 }}>
                   <div>{bean.name}</div>
                   <div className="muted small">{bean.roastery} · {beanShots.length} שוטים</div>
                 </div>
-                <span className={`shot-rating ${ratingClass(avg)}`}>{avg.toFixed(1)}</span>
+                {avg !== null && <span className={`shot-rating ${ratingClass(avg)}`}>{avg.toFixed(1)}</span>}
               </div>
             );
           })}

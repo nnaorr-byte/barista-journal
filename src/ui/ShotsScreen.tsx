@@ -21,7 +21,8 @@ import { BanIcon, BeanIcon, BrainIcon, ChevronDownIcon, EditIcon, JournalIcon, S
 
 const TASTE_OPTIONS = (Object.entries(TASTE_LABELS) as [TasteTag, string][]).map(([value, label]) => ({ value, label }));
 
-// מה שנגזר מהמדידות. בלי משקל עצירה אין זרימה ואין טפטוף, ולא ממציאים אותם
+// מה שנגזר מהמדידות. בלי משקל עצירה אין זרימה ואין טפטוף, ולא ממציאים אותם.
+// בשוט חנוק אין מה לומר על העצירה והטפטוף: הם לא נשאלו
 function metricsText(s: Shot): string {
   const m = shotMetrics(s);
   const noDrip = (s.yieldStopGrams ?? 0) > s.yieldGrams
@@ -29,7 +30,7 @@ function metricsText(s: Shot): string {
   return [
     m.ratio === null ? '' : `יחס 1:${m.ratio.toFixed(1)}`,
     m.flow === null ? '' : `זרימה ${m.flow.toFixed(2)} גרם לשנייה`,
-    m.drip === null ? noDrip : `טפטוף ${m.drip.toFixed(1)} גרם`,
+    s.choked ? '' : m.drip === null ? noDrip : `טפטוף ${m.drip.toFixed(1)} גרם`,
     s.basketType, s.portafilterType,
   ].filter(Boolean).join(' · ');
 }
@@ -353,7 +354,7 @@ export function ShotsScreen() {
                 )}
                 {(s.choked || s.excluded) && (
                   <p className="small" style={{ margin: '4px 0', color: 'var(--warn)' }}>
-                    {s.choked
+                    {s.choked && !s.excluded
                       ? 'המכונה נחנקה. השוט לא נכנס לממוצעים ולמדידות, אבל דרגת הטחינה שלו מסמנת את הקצה הדק של הפולים האלה.'
                       : 'סומן כלא מייצג את הפולים האלה. לא נכנס להמלצה, למדידת ההזדקנות ולביקורת ההמלצות.'}
                   </p>

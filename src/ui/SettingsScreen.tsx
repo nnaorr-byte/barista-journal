@@ -43,25 +43,26 @@ export function SettingsScreen() {
 
   return (
     <div>
-      {/* פרופיל */}
-      <div className="card">
+      {/* פרופיל. שחזור פותח אותו מחדש, אחרת יציאה משדה כותבת את הערך הישן.
+          המפתח של כל שדה: הנתונים החיים מתעדכנים רגע אחרי השחזור */}
+      <div key={`profile-${restores}`} className="card">
         <h2><UserIcon size={20} /> הפרופיל שלי</h2>
         <div className="field-row thirds">
           <Field label="מנה ברירת מחדל (גרם)">
             <input
-              type="number" step="0.1" defaultValue={user.defaultDoseGrams}
+              key={user.defaultDoseGrams} type="number" step="0.1" defaultValue={user.defaultDoseGrams}
               onBlur={(e) => userRepo.update({ ...user, defaultDoseGrams: parseFloat(e.target.value) || 16 })}
             />
           </Field>
           <Field label="טווח מינימום">
             <input
-              type="number" step="0.1" defaultValue={user.doseRangeMin}
+              key={user.doseRangeMin} type="number" step="0.1" defaultValue={user.doseRangeMin}
               onBlur={(e) => userRepo.update({ ...user, doseRangeMin: parseFloat(e.target.value) || 15.8 })}
             />
           </Field>
           <Field label="טווח מקסימום">
             <input
-              type="number" step="0.1" defaultValue={user.doseRangeMax}
+              key={user.doseRangeMax} type="number" step="0.1" defaultValue={user.doseRangeMax}
               onBlur={(e) => userRepo.update({ ...user, doseRangeMax: parseFloat(e.target.value) || 16.5 })}
             />
           </Field>

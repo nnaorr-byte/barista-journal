@@ -349,7 +349,8 @@ function CoffeeWrapped({ shots, beans, onBack }: { shots: Shot[]; beans: Bean[];
   const totalCoffee = yearShots.reduce((a, s) => a + s.doseGrams, 0);
   const totalEspresso = yearShots.reduce((a, s) => a + s.yieldGrams, 0);
   const distinctBeans = new Set(yearShots.map((s) => s.beanId)).size;
-  const avgRating = mean(yearShots.map((s) => s.rating));
+  // שוט חנוק נשמר בדירוג 0, ולכן הממוצעים רק על שוטים שנכנסים לחישוב
+  const rated = analyzable(yearShots);
   const best = [...yearShots].sort((a, b) => b.rating - a.rating)[0];
 
   // הפול של השנה: הכי הרבה שוטים
@@ -367,9 +368,9 @@ function CoffeeWrapped({ shots, beans, onBack }: { shots: Shot[]; beans: Bean[];
   const monthName = new Date(year, topMonth[0], 1).toLocaleDateString('he-IL', { month: 'long' });
 
   // שיפור: מחצית ראשונה מול שנייה
-  const half = Math.floor(yearShots.length / 2);
-  const firstAvg = half >= 3 ? mean(yearShots.slice(0, half).map((s) => s.rating)) : null;
-  const secondAvg = half >= 3 ? mean(yearShots.slice(half).map((s) => s.rating)) : null;
+  const half = Math.floor(rated.length / 2);
+  const firstAvg = half >= 3 ? mean(rated.slice(0, half).map((s) => s.rating)) : null;
+  const secondAvg = half >= 3 ? mean(rated.slice(half).map((s) => s.rating)) : null;
 
   return (
     <div>
@@ -381,7 +382,7 @@ function CoffeeWrapped({ shots, beans, onBack }: { shots: Shot[]; beans: Bean[];
           <StatTile value={<CountUp value={totalCoffee / 1000} decimals={2} suffix=" ק״ג" />} label="קפה נטחן" />
           <StatTile value={<CountUp value={totalEspresso / 1000} decimals={1} suffix=" ליטר" />} label="אספרסו בכוס" />
           <StatTile value={<CountUp value={distinctBeans} />} label="סוגי פולים" />
-          <StatTile value={<CountUp value={avgRating} decimals={1} />} label="דירוג ממוצע" />
+          <StatTile value={rated.length ? <CountUp value={mean(rated.map((s) => s.rating))} decimals={1} /> : '—'} label="דירוג ממוצע" />
         </div>
       </div>
 
@@ -444,7 +445,7 @@ function buildInsights(shots: Shot[], user: UserProfile | undefined): Insight[] 
   if (timeStats.length >= 2) {
     insights.push({
       icon: '⏱️',
-      text: `הזמן המנצח שלך: שוטים של ${timeStats[0].label} שניות (מתוקן ל-${refStop} גרם) מקבלים דירוג ממוצע ${timeStats[0].avg.toFixed(1)} (${timeStats[0].count} שוטים).`,
+      text: `הדירוג הממוצע הגבוה ביותר עד כה: שוטים של ${timeStats[0].label} שניות (מתוקן ל-${refStop} גרם), ${timeStats[0].avg.toFixed(1)} (${timeStats[0].count} שוטים). זה עדיין לא מוכיח שהזמן הוא הסיבה.`,
     });
   }
 

@@ -3,9 +3,10 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { bagRepo, dialInRepo, shotRepo } from '../db/repositories';
 import { nextShotRecommendation, repeatShot } from '../services/nextShot';
-import { checkShot, parseNumber } from '../services/shotForm';
+import { checkShot, draftProblem, formDose, formGrinder, parseNumber, savedRecipe } from '../services/shotForm';
 import { isPressurized, shotMetrics } from '../services/coffee/measurements';
 import { sessionRecipe, shotToKeep } from '../services/coffee/dialIn';
+import { KEEP_RECIPE } from '../services/coffee/explain';
 import { startRecipe } from '../services/coffee/start';
 import { beanStop, DEFAULT_STOP_GRAMS } from '../services/coffee/target';
 import { isAnalyzable } from '../services/shotFilter';
@@ -25,6 +26,10 @@ type Step = 'setup' | 'brew' | 'results' | 'coach';
 // טיוטה אוטומטית של הטופס — מגנה מאיבוד נתונים אם iOS הורג את האפליקציה
 const DRAFT_KEY = 'shot-draft-v2'; // v1 החזיקה מדידות שהועתקו מהשוט הקודם
 const DRAFT_MAX_AGE_MS = 12 * 60 * 60 * 1000; // 12 שעות
+const DRAFT_WARNING = {
+  bean: 'הפולים מהטיוטה כבר לא זמינים (אורכבו או נמחקו). בחר פולים מחדש כדי לשמור.',
+  bag: 'השקית מהטיוטה נגמרה או הוסרה. בחר שקית מחדש כדי לשמור.',
+};
 
 // ---- צליל התראה לטיימר (Web Audio) ----
 // באייפון אין רטט בדפדפן — צפצוף קצר הוא המשוב כשנכנסים/חורגים מחלון היעד.
@@ -83,8 +88,10 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   const [beanId, setBeanId] = useState('');
   const [bagId, setBagId] = useState('');
   const [grinderId, setGrinderId] = useState('');
-  const [dose, setDose] = useState('16');
+  // מנה שהוקלדה או הועתקה משוט. null = המנה בטופס היא המומלצת
+  const [typedDose, setTypedDose] = useState<string | null>(null);
   const [recommendation, setRecommendation] = useState<ShotRecommendation | null>(null);
+  const dose = formDose(typedDose, recommendation?.doseGrams, data?.user?.defaultDoseGrams);
 
   // תוצאות
   const [yieldStop, setYieldStop] = useState(''); // גרם בעצירה בפועל
@@ -156,6 +163,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   function goStep(s: Step) {
     stepDirRef.current = 'fwd';
     setRestoreWarning(null); // המשיכו הלאה, והאזהרה כבר לא רלוונטית
+    setSaveError(null);
     history.pushState({ screen: 'new-shot', step: s }, '');
     setStep(s);
   }
@@ -186,8 +194,9 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   // iOS עלול להרוג את האפליקציה באמצע תיעוד — הטופס נשמר מקומית
   // בכל שינוי ומשוחזר בכניסה הבאה (עד 12 שעות אחורה).
   const [draftRestored, setDraftRestored] = useState(false);
-  // הפניית טיוטה שהתיישנה (פולים אורכבו / שקית נגמרה בזמן שהטיוטה חיכתה)
   const [restoreWarning, setRestoreWarning] = useState<string | null>(null);
+  // נשארת גם במעבר שלב, עד שבוחרים שוב פולים ושקית: בלעדיהם השוט לא יישמר
+  const [draftWarning, setDraftWarning] = useState<string | null>(null);
   const draftReadyRef = useRef(false);
   useEffect(() => {
     try {
@@ -197,7 +206,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
         const d = JSON.parse(raw);
         if (d.savedAt && Date.now() - d.savedAt < DRAFT_MAX_AGE_MS && d.beanId) {
           setBeanId(d.beanId); setBagId(d.bagId ?? ''); setGrinderId(d.grinderId ?? '');
-          setDose(d.dose ?? '16'); setRecommendation(d.recommendation ?? null);
+          setTypedDose(d.dose ?? null); setRecommendation(d.recommendation ?? null);
           setYieldStop(d.yieldStop ?? ''); setYieldGrams(d.yieldGrams ?? ''); setBrewTime(d.brewTime ?? '');
           setQuick(!!d.quick); setChoked(!!d.choked);
           setGrindSetting(d.grindSetting ?? ''); setTemp(d.temp ?? 'medium');
@@ -248,17 +257,13 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   }, [thinking]);
 
   // אימות טיוטה משוחזרת מול הנתונים החיים: אם הפולים אורכבו או השקית נגמרה
-  // בזמן שהטיוטה חיכתה, ההפניה מתה — מנקים אותה ומבקשים לבחור מחדש,
-  // כדי שהשמירה לא תיכשל בשקט (guard על selectedBean/selectedBag).
+  // בזמן שהטיוטה חיכתה, מבקשים לבחור מחדש. הבחירה הישנה נשארת בטיוטה, כדי
+  // שהיא לא תימחק וכדי ששקית שתיפתח מחדש תחזור לבד.
   useEffect(() => {
     if (!draftRestored || !data) return;
-    if (beanId && !data.beans.some((b) => b.id === beanId)) {
-      setBeanId(''); setBagId('');
-      setRestoreWarning('הפולים מהטיוטה כבר לא זמינים (אורכבו או נמחקו). בחר פולים מחדש כדי לשמור.');
-    } else if (bagId && !data.bags.some((b) => b.id === bagId)) {
-      setBagId('');
-      setRestoreWarning('השקית מהטיוטה נגמרה או הוסרה. בחר שקית מחדש כדי לשמור.');
-    }
+    const problem = draftProblem(beanId, bagId, data.beans, data.bags);
+    if (problem) setDraftWarning(DRAFT_WARNING[problem]);
+    else if (beanId && bagId) setDraftWarning(null);
   }, [draftRestored, data, beanId, bagId]);
 
   // ניהול פוקוס במעברי שלב: מעבירים פוקוס לכותרת השלב החדש כדי שמשתמש
@@ -280,7 +285,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   const beanBags = bags.filter((b) => b.beanId === beanId);
   const selectedBean = beans.find((b) => b.id === beanId);
   const selectedBag = bags.find((b) => b.id === bagId);
-  const selectedGrinder = grinders.find((g) => g.id === grinderId);
+  const selectedGrinder = formGrinder(grinderId, shots, grinders);
+  const currentGrinderId = selectedGrinder?.id;
   const lastShot = shots[0];
   // "לעומת הקודם" משווה מול השוט הקודם באותה שקית, וכך גם המנוע קורא אותו
   const previousInBag = shots.find((s) => s.bagId === bagId) ?? null;
@@ -288,23 +294,14 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   // ---- כיול צפוי ----
   // הסשן עצמו נפתח בשמירת השוט הראשון, אבל ההודעה צריכה להגיע לפני:
   // שקית חדשה = תהליך, לא עוד שוט. אותה חוקיות בדיוק כמו בשמירה.
-  const pendingDialIn = !!selectedBag && shots.every((s) => s.bagId !== selectedBag.id);
+  const pendingDialIn = !!selectedBean && !!selectedBag && shots.every((s) => s.bagId !== selectedBag.id);
   // "בדיקה חוזרת" רק כשיש לפולים מתכון מאושר להתחיל ממנו
-  const pendingDialInKind = pendingDialIn && user && selectedBean
-    && startRecipe({
-      user, bean: selectedBean, shots,
-      grinder: selectedGrinder ?? grinders.find((g) => g.isDefault) ?? grinders[0],
-    }).source === 'recipe' ? 'recheck' : 'full';
+  const pendingDialInKind = pendingDialIn && user
+    && startRecipe({ user, bean: selectedBean, shots, grinder: selectedGrinder }).source === 'recipe'
+    ? 'recheck' : 'full';
 
   // המתכון השמור (⭐) העדכני ביותר עבור הפולים שנבחרו
-  const recipeShot = beanId
-    ? shots.find((s) => s.beanId === beanId && s.favorite) ?? null
-    : null;
-
-  // מטחנה שנמחקה עדיין רשומה בשוט ישן — נופלים לברירת המחדל
-  const existingGrinderId = (id: string) =>
-    (grinders.find((g) => g.id === id) ?? grinders.find((g) => g.isDefault) ?? grinders[0])?.id;
-  const currentGrinderId = existingGrinderId(grinderId);
+  const recipeShot = selectedBean && selectedBag ? savedRecipe(shots, beanId, grinders) : null;
 
   function recommendationFor(bean: typeof selectedBean, bag: Bag | undefined, gId: string | undefined) {
     if (!bean || !bag || !user) return null;
@@ -322,7 +319,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
 
   function applySettings(s: Shot) {
     setGrinderId(s.grinderId);
-    setDose(String(s.doseGrams));
+    setTypedDose(String(s.doseGrams));
     fillGrind(s.grindSetting, s.grinderId);
     grindForRef.current = null;
     setTemp(s.machineTemp);
@@ -387,7 +384,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     // טחינה שהוקלדה לשקית ולמטחנה האלה נשארת גם כשמבקשים את ההמלצה שוב
     const keptFor = grindForRef.current;
     const keep = grindSetting.trim() !== '' && keptFor?.bagId === bagId
-      && existingGrinderId(keptFor.grinderId) === currentGrinderId;
+      && formGrinder(keptFor.grinderId, shots, grinders)?.id === currentGrinderId;
     if (!keep) {
       fillGrind(rec.grindSetting, currentGrinderId);
       grindForRef.current = { bagId, grinderId };
@@ -399,7 +396,11 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   }
 
   async function saveShot() {
-    if (!selectedBean || !selectedBag || !user || saving) return;
+    if (!user || saving) return;
+    if (!selectedBean || !selectedBag) {
+      setSaveError('השקית של השוט הזה כבר לא פתוחה. פתח אותה מחדש במסך הפולים, או חזור להכנה ובחר שקית. מה שהזנת נשמר בטיוטה.');
+      return;
+    }
     if (check.missing.length > 0 || check.errors.length > 0) return;
     if (warningKey && warningKey !== seenWarnings) {
       setSeenWarnings(warningKey);
@@ -539,11 +540,11 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   // מחיקת טיוטה משוחזרת והתחלה מאפס
   function discardDraft() {
     localStorage.removeItem(DRAFT_KEY);
-    setBeanId(''); setBagId(''); setGrinderId(''); setDose('16'); setRecommendation(null);
+    setBeanId(''); setBagId(''); setGrinderId(''); setTypedDose(null); setRecommendation(null);
     clearResults();
     setQuick(false); setGrindSetting(''); setTemp('medium');
     setBasketType(DEFAULT_BASKET); setPortafilterType(DEFAULT_PORTAFILTER);
-    setDraftRestored(false); setSaveError(null); setRestoreWarning(null);
+    setDraftRestored(false); setSaveError(null); setRestoreWarning(null); setDraftWarning(null);
     stepDirRef.current = 'back';
     setStep('setup');
     history.replaceState({ screen: 'new-shot', step: 'setup' }, '');
@@ -567,11 +568,11 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
         <div className="card">
           <h2 ref={headingRef} tabIndex={-1}><CupIcon size={20} /> שוט חדש — שלב 1: הכנה</h2>
 
-          {restoreWarning && (
-            <div className="one-var-banner" role="status" style={{ marginTop: 0, marginBottom: 12 }}>
-              {restoreWarning}
+          {[draftWarning, restoreWarning].map((warning, i) => warning && (
+            <div key={i} className="one-var-banner" role="status" style={{ marginTop: 0, marginBottom: 12 }}>
+              {warning}
             </div>
-          )}
+          ))}
 
           {draftRestored && (
             <div className="one-var-banner" style={{ marginTop: 0, marginBottom: 12 }}>
@@ -597,7 +598,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
           )}
 
           <Field label="סוג פולים">
-            <select value={beanId} onChange={(e) => { setBeanId(e.target.value); setBagId(''); }}>
+            <select value={selectedBean?.id ?? ''} onChange={(e) => { setBeanId(e.target.value); setBagId(''); }}>
               <option value="">בחר פולים…</option>
               {beans.map((b) => (
                 <option key={b.id} value={b.id}>{b.name} — {b.roastery}</option>
@@ -611,9 +612,9 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
             </p>
           )}
 
-          {beanId && (
+          {selectedBean && (
             <Field label="שקית (לצורך מעקב טריות ומלאי)">
-              <select value={bagId} onChange={(e) => setBagId(e.target.value)}>
+              <select value={selectedBag?.id ?? ''} onChange={(e) => setBagId(e.target.value)}>
                 <option value="">בחר שקית…</option>
                 {beanBags.map((b) => (
                   <option key={b.id} value={b.id}>
@@ -625,7 +626,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
             </Field>
           )}
 
-          {beanId && beanBags.length === 0 && (
+          {selectedBean && beanBags.length === 0 && (
             <QuickBagForm beanId={beanId} onCreated={(bag) => setBagId(bag.id)} />
           )}
 
@@ -645,12 +646,12 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
             <Field label="גרם קפה נכנס">
               <input
                 type="number" step="0.1" min="5" max="25" inputMode="decimal"
-                value={dose} onChange={(e) => setDose(e.target.value)}
+                value={dose} onChange={(e) => setTypedDose(e.target.value)}
               />
             </Field>
             <Field label="מטחנה">
               <select
-                value={grinderId || (grinders.find((g) => g.isDefault) ?? grinders[0])?.id || ''}
+                value={currentGrinderId ?? ''}
                 onChange={(e) => setGrinderId(e.target.value)}
               >
                 {grinders.map((g) => (
@@ -660,7 +661,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
             </Field>
           </div>
 
-          {recipeShot && bagId && (
+          {recipeShot && (
             <button className="btn block" style={{ marginBottom: 10 }} onClick={applyRecipe}>
               <StarIcon size={18} /> הכן לפי המתכון השמור ({recipeShot.doseGrams}←{recipeShot.yieldGrams} גרם
               {recipeShot.yieldStopGrams ? `, עצירה ב-${recipeShot.yieldStopGrams}` : ''} · טחינה {recipeShot.grindSetting} · דירוג {recipeShot.rating}/10)
@@ -668,8 +669,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
           )}
 
           <button
-            className={`btn block ${recipeShot && bagId ? 'secondary' : ''}`}
-            disabled={!beanId || !bagId || !dose}
+            className={`btn block ${recipeShot ? 'secondary' : ''}`}
+            disabled={!selectedBean || !selectedBag || !dose}
             onClick={() => computeRecommendation()}
           >
             הצג המלצה והתחל חליטה ←
@@ -713,7 +714,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
 
     const weightFields = (
       <WeightFields
-        dose={dose} onDose={setDose} stop={yieldStop} onStop={setYieldStop}
+        dose={dose} onDose={setTypedDose} stop={yieldStop} onStop={setYieldStop}
         stopNotMeasured={stopNotMeasured} onStopNotMeasured={setStopNotMeasured}
         final={yieldGrams} onFinal={setYieldGrams} previous={previousInBag}
       />
@@ -1000,7 +1001,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
             {advice.dialIn ? ' כיול הפולים — ההמלצה לשוט הבא' : ' ההמלצה לשוט הבא'}
           </h2>
           <p className="sr-only" role="status">
-            הניתוח מוכן: {advice.changeKind === 'none' ? 'שמור על המתכון' : nextStep}
+            הניתוח מוכן: {nextStep}
           </p>
           {advice.dialIn && (
             <div className="dial-in-strip">
@@ -1038,7 +1039,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
           )}
           <div className={`coach-verdict ${toneClass}`} style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
             {advice.changeKind === 'none'
-              ? <><CheckIcon size={20} /> שמור על המתכון — אין מה לשנות</>
+              ? <><CheckIcon size={20} /> {nextStep}{advice.changeLabel === KEEP_RECIPE && ' — אין מה לשנות'}</>
               : nextStep}
           </div>
 
@@ -1090,7 +1091,9 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
                   <p className="muted small" style={{ margin: '6px 0 0' }}>
                     {advice.dialIn.readyToConfirm
                       ? 'שני שוטים טובים באותן הגדרות. אישור ישמור אותן כמתכון של הפולים האלה ויסגור את הכיול.'
-                      : `אפשר לסגור בכל רגע. עדיין אין מתכון מאושר: צריך שני שוטים באותן הגדרות, בדירוג 8 ומעלה ובלי תלונה, שנעצרו ליד ${
+                      : `אפשר לסגור בכל רגע. ${
+                        advice.dialIn.kind === 'recheck' ? 'השקית הזו עוד לא אושרה' : 'עדיין אין מתכון מאושר'
+                      }: צריך שני שוטים באותן הגדרות, בדירוג 8 ומעלה ובלי תלונה, שנעצרו ליד ${
                         user && selectedBean ? beanStop(user, selectedBean) : DEFAULT_STOP_GRAMS
                       } גרם. אם תסיים עכשיו, יישמר השוט בדירוג הגבוה ביותר.${
                         savedShot && isPressurized(savedShot.basketType) ? ' בסלסלה מלחיצה אין מתכון מאושר.' : ''
@@ -1142,7 +1145,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
               className="btn secondary"
               onClick={() => {
                 // שוט נוסף עם אותם פולים — איפוס תוצאות בלבד
-                clearResults(); setQuick(false);
+                clearResults(); setQuick(false); setTypedDose(null);
                 grindForRef.current = null; // הטחינה שבשדה שייכת לשוט שכבר נשמר
                 setAdvice(null); setMultiVarWarning(null); setSavedShot(null); setMarkedFavorite(false);
                 setBeanRecord(null); setThinking(false); setCelebrate(false);

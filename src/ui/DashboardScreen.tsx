@@ -59,7 +59,7 @@ export function DashboardScreen({ beanId = '' }: { beanId?: string }) {
   // פילוח לפי מטחנה
   const grinderPoints: Point[] = grinders
     .map((g) => {
-      const gShots = shots.filter((s) => s.grinderId === g.id);
+      const gShots = analyzable(shots).filter((s) => s.grinderId === g.id);
       if (gShots.length === 0) return null;
       return {
         label: `${g.name} (${gShots.length})`,
@@ -82,8 +82,8 @@ export function DashboardScreen({ beanId = '' }: { beanId?: string }) {
       <div className="card">
         <h2><ChartIcon size={20} /> מבט על{scopeName ? ` — ${scopeName}` : ''}</h2>
         <div className="stat-grid">
-          <StatTile value={<CountUp value={shots.length} />} label="שוטים סה״כ" />
-          <StatTile value={<CountUp value={insights.avgRating} decimals={1} />} label="דירוג ממוצע" />
+          <StatTile value={<CountUp value={shots.length} />} label="שוטים ביומן" />
+          <StatTile value={insights.shotCount ? <CountUp value={insights.avgRating} decimals={1} /> : '—'} label="דירוג ממוצע" />
           <StatTile
             value={insights.sweetSpot.ratio ? <CountUp value={insights.sweetSpot.ratio} decimals={1} prefix="1:" /> : '—'}
             label="היחס המנצח שלי"

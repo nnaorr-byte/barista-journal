@@ -68,6 +68,8 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
       + ` · דירוג ${shot.rating}`,
   }));
 
+  const neededText = winningTime && `כדי להכריז צריך פער של ${winningTime.needed.toFixed(2)} לפחות.`;
+
   return (
     <>
       <div className="card">
@@ -111,7 +113,11 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
                   </td>
                   <td>{r.avgRatio !== null ? `1:${r.avgRatio.toFixed(1)}` : '—'}</td>
                   <td style={{ whiteSpace: 'nowrap' }}>
-                    {r.inTargetPct !== null ? <span dir="ltr">{r.inTargetPct}% ({r.judgedShots})</span> : '—'}
+                    {r.inTargetPct !== null ? `${r.inTargetPct}%` : '—'}
+                    {/* בשורה משלו: באותה שורה העמודה נחתכת בטלפון */}
+                    {r.inTargetPct !== null && (
+                      <span className="muted small" style={{ display: 'block' }}>{r.judgedShots}</span>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -121,7 +127,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
         <p className="muted small" style={{ marginTop: 8 }}>
           המספר הקטן מתחת לזמן הוא הטווח בפועל — הכי מהיר עד הכי איטי על אותה דרגה.
           "בטווח" = אחוז השוטים שהזמן שלהם היה בטווח שלך, עם מרווח של 2 שניות מסביב לטווח (ורחב יותר כשמתכון מאושר של הפולים רחוק ממנו), וגם קיבלו 8+,
-          מתוך השוטים שאפשר להשוות (מספרם בסוגריים).
+          מתוך השוטים שאפשר להשוות. המספר הקטן מתחת לאחוז הוא כמה כאלה היו.
         </p>
       </div>
 
@@ -231,9 +237,9 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
 
           <p className="muted small" style={{ marginTop: 10 }}>
             {winningTime.decisive
-              ? `הפער מהרצועה הבאה הוא ${winningTime.delta.toFixed(1)} נקודות, גדול מפי שניים משגיאת המדידה (${winningTime.se.toFixed(1)}) — זו רצועת זמן אמיתית ולא מקרה.`
+              ? `הפער מהרצועה הבאה הוא ${winningTime.delta.toFixed(1)} נקודות. ${neededText} זו רצועת זמן אמיתית ולא מקרה.`
               : winningTime.runnerUp
-                ? `הפער מהרצועה הבאה הוא ${winningTime.delta.toFixed(1)} נקודות, קטן מדי מול שגיאת המדידה (${winningTime.se.toFixed(1)}). הרצועה מובילה, אבל עדיין לא מוכחת.`
+                ? `הפער מהרצועה הבאה הוא ${winningTime.delta.toFixed(1)} נקודות. ${neededText} הרצועה מובילה, אבל עדיין לא מוכחת.`
                 : `רק ברצועה אחת, ${winningTime.best.from}–${winningTime.best.to} שניות, יש לפחות 3 שוטים שאפשר להשוות. אין רצועה שנייה להשוות אליה.`}
             {' '}הרצועות נגזרות מטווח הזמנים שלך בפועל, לא מסולם קבוע.
           </p>

@@ -612,13 +612,42 @@ describe('edges of the review fixes', () => {
   });
 });
 
+describe('strength flips and go-back inside the wall', () => {
+  const at26 = { yieldStopGrams: 26, yieldGrams: 29.5 };
+  const at30 = { yieldStopGrams: 30, yieldGrams: 33.5 };
+
+  it('does not repeat a stop move that turned thin into strong or back', () => {
+    const nothing = { change: { kind: 'repeat' }, reason: 'nothing-left' };
+    expect(run(at(29, thin), hist({ ...strong, ...at26 }, thin))).toMatchObject(nothing);
+    expect(run(at(29, strong), hist({ ...thin, ...at30 }, strong))).toMatchObject(nothing);
+    expect(run(at(29, thin), hist({ ...thin, ...at26 }, thin)).change.kind).toBe('offer-stop');
+    expect(run(at(29, thin), hist({ ...ok, ...at26 }, thin)).change.kind).toBe('offer-stop');
+    expect(run(at(29, strong), hist({ ...strong, ...at30 }, strong)).change.kind).toBe('offer-stop');
+  });
+  it('still allows grind and temperature moves after a strength flip', () => {
+    const grind = run(at(28, sour), hist({ ...sour, ...strong, tasteTags: ['sour'], grindSetting: 14 }, { ...sour, strength: 'thin' }));
+    expect(grind.change).toMatchObject({ kind: 'grind', direction: 'finer' });
+    const temp = run(at(31, sour), hist(
+      { ...sour, strength: 'strong', machineTemp: 'high' }, { ...sour, strength: 'thin' },
+    ));
+    expect(temp.change.kind).toBe('temp');
+  });
+  it('never goes back into the choke wall', () => {
+    const s = at(28, { ...sour, vsPrevious: 'worse', grindSetting: 18 });
+    const wall = { bagId: 'x', choked: true, grindSetting: 16 };
+    expect(run(s, hist({ grindSetting: 16 }, wall)).change)
+      .toMatchObject({ kind: 'grind', direction: 'finer', from: 18, to: 17 });
+    expect(run(s, hist({ grindSetting: 17 }, wall)).change.kind).toBe('go-back');
+  });
+});
+
 // ---- הולכים אחרי ההמלצות, שוט אחרי שוט ----
 describe('following the advice', () => {
   const TEMP = ['low', 'medium', 'high'] as const;
 
   // מכונה דטרמיניסטית: גס יותר = מהיר יותר. מעט מיצוי חמוץ, הרבה מר.
   function follow(o: {
-    start: number; secPerStep: number; bestSec: number; marks: boolean; learned: boolean;
+    start: number; secPerStep: number; bestSec: number; marks: boolean; learned: boolean; body: number;
   }) {
     const journal: Shot[] = o.learned ? learnedAt(o.secPerStep) : [];
     let grind = o.start;
@@ -635,11 +664,12 @@ describe('following the advice', () => {
       // שניות שוות ערך: מעלת חום ושני גרם בכוס מוסיפים מיצוי
       const error = sec - o.bestSec + 3 * (TEMP.indexOf(temp) - 1) + 1.5 * (stop - 28);
       const tag = error < -1.2 ? 'sour' : error > 1.2 ? 'bitter' : 'balanced';
+      const strength = stop > o.body ? 'thin' : stop < o.body ? 'strong' : 'right';
       const s = shot(10 + n, {
         grindSetting: grind, machineTemp: temp, choked,
         yieldStopGrams: stop, yieldGrams: stop + 3.5,
         brewTimeSec: Math.round(Math.max(1, 6 + (sec - 6) * (stop / 28))),
-        tasteTags: [tag], rating: tag === 'balanced' ? 9 : 5,
+        tasteTags: [tag], strength, rating: tag === 'balanced' && strength === 'right' ? 9 : 5,
         vsPrevious: !o.marks || lastError === null ? null
           : Math.abs(error) > lastError + 0.01 ? 'worse'
             : Math.abs(error) < lastError - 0.01 ? 'better' : 'same',
@@ -674,8 +704,8 @@ describe('following the advice', () => {
       for (const secPerStep of [2, 4, 5]) {
         for (const bestSec of [29, 29 + secPerStep / 2, 27, 33]) {
           for (const marks of [true, false]) {
-            for (const learned of [true, false]) {
-              const o = { start, secPerStep, bestSec, marks, learned };
+            for (const [learned, body] of [true, false].flatMap((l) => [28, 27, 29].map((b) => [l, b] as const))) {
+              const o = { start, secPerStep, bestSec, marks, learned, body };
               const { settings, change } = follow(o);
               const why = worstPingPong(settings) > 1 ? 'ping-pong'
                 : change !== 'keep' && change !== 'repeat' ? `ends with ${change}` : null;

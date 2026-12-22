@@ -200,7 +200,7 @@ export function decide(input: DecideInput): Decision {
   // vsPrevious נרשם מול השוט שקדם בפועל, גם אם הוא חנוק או מוחרג
   const lastInBag = prior.find((s) => s.bagId === shot.bagId);
   if (shot.vsPrevious === 'worse' && previous && previous.id === lastInBag?.id
-    && changed(previous, shot)) {
+    && changed(previous, shot) && previous.grindSetting >= hardFineLimit - EPS) {
     // בסלסלה מלחיצה הזמן לא אומר כלום על הזרימה
     const before: ComparableTime = isPressurized(previous.basketType)
       ? { status: 'unmeasured' }
@@ -278,8 +278,15 @@ export function decide(input: DecideInput): Decision {
       const at = measuredStop(s);
       return !changed(s, shot) && at !== null && Math.abs(at - grams) <= STOP_TOLERANCE + EPS;
     };
+    // בהזזת עצירה גם מעבר מדליל לחזק ולהפך הוא כישלון
+    const strengthFlipped = (a: Shot, b: Shot) => {
+      const x = readTaste(a).strength;
+      const y = readTaste(b).strength;
+      return (x === 'thin' && y === 'strong') || (x === 'strong' && y === 'thin');
+    };
     // אותה עצירה כבר נוסתה מההגדרות האלה ונכשלה
-    if (moved((a, b) => near(a, target.stop) && near(b, to) && wentWrong(a, b))) {
+    if (moved((a, b) => near(a, target.stop) && near(b, to)
+      && (wentWrong(a, b) || strengthFlipped(a, b)))) {
       return finish({ kind: 'repeat' }, 'nothing-left');
     }
     if (bag.stopOfferDeclined) return finish({ kind: 'keep' }, 'stop-declined');

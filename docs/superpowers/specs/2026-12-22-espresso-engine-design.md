@@ -214,8 +214,8 @@ be out of range or its grind is inside the choke wall.
 
 **Moves that failed.** A grind, temperature or stop move is not suggested again from the
 same settings if the result was marked worse, or if it turned sour into bitter or bitter
-into sour. A stop move also counts as failed if it turned thin into strong or strong into
-thin. This rule belongs to the taste step. A shot outside the time range may still be
+into sour. A stop move also counts as failed if the two shots ask for opposite stops: sour
+and strong ask for a longer shot, bitter and thin for a shorter one. This rule belongs to the taste step. A shot outside the time range may still be
 sent the same way, because time has to be fixed first.
 
 If an accepted stop made it worse, the app offers the fixed stop back.

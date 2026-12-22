@@ -1,7 +1,7 @@
 import type { Bag, MachineTempSetting, Shot } from '../../domain/types';
 import { computeAgingSlope, roastAgeDays } from '../aging';
 import { isAnalyzable } from '../shotFilter';
-import { basketKey, comparableTime, measuredStop, median } from './measurements';
+import { basketKey, comparableTime, isPressurized, measuredStop, median } from './measurements';
 import { isGoodShot } from './taste';
 
 const DOSE_TOLERANCE = 0.2;
@@ -46,7 +46,8 @@ export function confirmedRecipe(
   const good = shots
     .filter((s) => {
       const stop = measuredStop(s);
-      return isAnalyzable(s) && isGoodShot(s) && stop !== null
+      // בסלסלה מלחיצה הזמן לא אומר כלום על הזרימה, ולכן אין ממנה מתכון
+      return isAnalyzable(s) && !isPressurized(s.basketType) && isGoodShot(s) && stop !== null
         && Math.abs(stop - beanStop) <= STOP_TOLERANCE + EPS
         && comparableTime(s, refStop).status === 'ok';
     })
@@ -72,7 +73,7 @@ export function confirmedRecipe(
 }
 
 // מנטרל את השפעת הגיל מתוך ערכי זמן של שוטים משקית אחת.
-// הקורא חייב להעביר שוטים שכבר תואמים במינון: עד 0.2 גרם בהפרש בין השוטים
+// הקורא חייב להעביר שוטים שכבר תואמים במינון: עד 0.2 גרם מהשוט הנבדק
 // (סטיית ההכנה), ועד 0.3 גרם מחציון המינון של השקית (למידת המטחנה). מאחדים למינון אחד,
 // כי computeAgingSlope מחלק לפי מינון מדויק ומוותר על תת-קבוצות קטנות.
 export function ageAdjust(shots: Shot[], times: number[], bag: Bag | undefined): number[] {

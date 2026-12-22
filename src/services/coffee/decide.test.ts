@@ -405,7 +405,9 @@ describe('offers', () => {
   });
   it('keeps after a declined offer, and says nothing is left first', () => {
     const declined = { bag: { stopOfferDeclined: true } };
-    expect(run(at(29, thin), [], declined)).toMatchObject({ change: { kind: 'keep' }, reason: 'stop-declined' });
+    for (const taste of [thin, strong]) {
+      expect(run(at(29, taste), [], declined)).toMatchObject({ change: { kind: 'keep' }, reason: 'stop-declined' });
+    }
     const at26 = at(29, { ...thin, yieldStopGrams: 26, yieldGrams: 29.5 });
     expect(run(at26, [], { ...declined, bean: { acceptedStopGrams: 26 } }).reason).toBe('nothing-left');
   });
@@ -754,5 +756,63 @@ describe('following the advice', () => {
       }
     }
     expect(problems).toEqual([]);
+  });
+});
+
+describe('a recipe belongs to one machine and basket', () => {
+  const pair = (over: Partial<Shot>) => [10, 11].map((n) => shot(n, { ...good, brewTimeSec: 18, ...over }));
+  const elsewhere: Partial<Shot>[] = [{ basketType: 'Pressurized' }, { basketType: 'Standard' }, { machineId: 'm2' }];
+  it('goes 1 step finer against 27–32 s after good shots on another setup', () => {
+    for (const other of elsewhere) {
+      const d = run(at(29, sour), pair(other));
+      expect(d.basis.recipe).toBeNull();
+      expect(d.basis.target).toMatchObject({ minSec: 27, maxSec: 32 });
+      expect(d.change).toMatchObject({ kind: 'grind', direction: 'finer', steps: 1, to: 14 });
+    }
+  });
+  it('keeps the recipe of the same basket under another spelling', () => {
+    expect(run(at(29, sour), pair({ basketType: 'IMS / מקצועית' })).basis.recipe).not.toBeNull();
+  });
+  it('has no recipe on a pressurized basket', () => {
+    const p = { basketType: 'Pressurized' };
+    expect(run(at(29, p), pair(p)).basis.recipe).toBeNull();
+  });
+  it('keeps the choke wall across machines and baskets', () => {
+    for (const other of elsewhere) {
+      const choked = shot(19, { choked: true, grindSetting: 15, ...other });
+      expect(run(at(14), [choked]).reason).toBe('grind-limit');
+    }
+  });
+  it('counts comparable shots of the same machine and basket only', () => {
+    for (const other of elsewhere) {
+      expect(run(at(29, ok), hist({}, other)).confidence.reason).toBe('few-shots');
+    }
+  });
+});
+
+describe('keeping a good shot with a different dose', () => {
+  it('keeps the dose of the shot', () => {
+    expect(run(at(29, { ...good, doseGrams: 17 })).next.dose).toBe(17);
+    expect(run(at(29, { ...good, doseGrams: 16.15 })).next.dose).toBe(16.2);
+    expect(run(at(29, { ...ok, doseGrams: 16.3 })).next.dose).toBe(16);
+  });
+});
+
+describe('a stop too far off to compare', () => {
+  const far = { yieldStopGrams: 18, yieldGrams: 21 };
+  it('is named in the confidence', () => {
+    expect(run(at(28, far)).confidence).toEqual({ level: 'low', reason: 'not-comparable' });
+  });
+  it('still names the pressurized basket first', () => {
+    expect(run(at(28, { ...far, basketType: 'Pressurized' })).confidence.reason).toBe('pressurized-basket');
+  });
+});
+
+describe('after a declined offer', () => {
+  const declined = { bag: { stopOfferDeclined: true } };
+  it('asks to repeat a sour or bitter shot', () => {
+    for (const s of [at(31, { ...sour, machineTemp: 'high' }), at(28, { ...bitter, machineTemp: 'low' })]) {
+      expect(run(s, [], declined)).toMatchObject({ change: { kind: 'repeat' }, reason: 'stop-declined' });
+    }
   });
 });

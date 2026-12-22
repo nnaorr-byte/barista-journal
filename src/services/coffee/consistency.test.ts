@@ -235,3 +235,10 @@ describe('confirmedRecipe, pairing rules', () => {
     expect(r?.shotIds).toEqual(['s2', 's1']);
   });
 });
+
+describe('confirmedRecipe on a pressurized basket', () => {
+  it('has none, whatever the time', () => {
+    const shots = [1, 2].map((n) => shot(n, { rating: 9, basketType: 'Pressurized (מקורית)' }));
+    expect(confirmedRecipe(shots, 28, 28)).toBeNull();
+  });
+});

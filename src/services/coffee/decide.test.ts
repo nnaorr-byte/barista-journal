@@ -1,0 +1,499 @@
+import { describe, expect, it } from 'vitest';
+import type { Bag, Bean, Shot } from '../../domain/types';
+import { decide } from './decide';
+import { bag, bean, grinder, learned4, shot, user } from './testData';
+
+const run = (
+  s: Shot, before: Shot[] = [], over: { bean?: Partial<Bean>; bag?: Partial<Bag> } = {},
+) => {
+  const theBag = { ...bag, ...over.bag };
+  return decide({
+    shot: s, shots: [...before, s], user, grinder,
+    bean: { ...bean, ...over.bean }, bag: theBag, bags: [theBag],
+  });
+};
+const at = (brewTimeSec: number, over: Partial<Shot> = {}) => shot(20, { brewTimeSec, ...over });
+
+describe('worked examples from the design', () => {
+  it('19 s, sour, learned grinder: 3 steps finer', () => {
+    const d = run(at(19, { tasteTags: ['sour'] }), learned4);
+    expect(d.change).toMatchObject({ kind: 'grind', direction: 'finer', steps: 3, to: 12 });
+    expect(d.reason).toBe('too-fast');
+    expect(d.confidence).toEqual({ level: 'high', reason: 'grinder-learned' });
+  });
+  it('14 s, rated 6 or 7, unknown grinder: 2 steps finer', () => {
+    for (const rating of [5, 6, 7]) {
+      expect(run(at(14, { rating, tasteTags: ['sour'] })).change)
+        .toMatchObject({ kind: 'grind', direction: 'finer', steps: 2 });
+    }
+  });
+  it('38 g in 28 s: too fast', () => {
+    expect(run(at(28, { yieldStopGrams: 38, yieldGrams: 41.5, tasteTags: ['sour'] })).reason).toBe('too-fast');
+  });
+  it('30 g in 29 s, balanced: keep', () => {
+    const d = run(at(29, { yieldStopGrams: 30, yieldGrams: 33.5, tasteTags: ['balanced'], strength: 'right' }));
+    expect(d.change.kind).toBe('keep');
+    expect(d.next).toMatchObject({ stop: 28, expectedFinal: 31.5, finalEstimated: true });
+  });
+  it('28 s, sour, learned: 1 step finer', () => {
+    expect(run(at(28, { tasteTags: ['sour'] }), learned4).change).toMatchObject({ kind: 'grind', steps: 1, to: 14 });
+  });
+  it('31 s, sour, learned: hotter, because finer would overshoot', () => {
+    expect(run(at(31, { tasteTags: ['sour'] }), learned4).change).toEqual({ kind: 'temp', from: 'medium', to: 'high' });
+  });
+  it('29 s, balanced but thin: offer 26 g, without changing the recipe', () => {
+    const d = run(at(29, { tasteTags: ['balanced'], strength: 'thin' }));
+    expect(d.change).toEqual({ kind: 'offer-stop', from: 28, to: 26 });
+    expect(d.next.stop).toBe(28);
+  });
+  it('21 s, sweet, rated 9: keep', () => {
+    expect(run(at(21, { tasteTags: ['sweet'], rating: 9 }))).toMatchObject({ change: { kind: 'keep' }, reason: 'good' });
+  });
+});
+
+describe('step 1: valid measurement', () => {
+  it('goes coarser after a choke and never back to the wall', () => {
+    const choked = shot(19, { choked: true, grindSetting: 14 });
+    expect(run(choked).change).toMatchObject({ kind: 'grind', direction: 'coarser', to: 15 });
+    expect(run(at(14, { grindSetting: 16 }), [choked]).change).toMatchObject({ kind: 'grind', steps: 1, to: 15 });
+    expect(run(at(14, { grindSetting: 15 }), [choked])).toMatchObject({ change: { kind: 'repeat' }, reason: 'grind-limit' });
+  });
+  it('repeats once for uneven flow, then goes coarser', () => {
+    const s = at(29, { flowSeen: 'spurting', tasteTags: ['sour'] });
+    expect(run(s)).toMatchObject({ change: { kind: 'repeat' }, reason: 'uneven-flow' });
+    const before = [shot(19, { flowSeen: 'one-sided' })];
+    expect(run(s, before).change).toMatchObject({ kind: 'grind', direction: 'coarser' });
+    expect(run({ ...s, rating: 9, tasteTags: ['sweet'] }, before).change.kind).toBe('repeat');
+  });
+  it('uses taste at low confidence when the stop is missing', () => {
+    const d = run(at(14, { yieldStopGrams: null, tasteTags: ['bitter'] }));
+    expect(d.change).toMatchObject({ kind: 'grind', direction: 'coarser', steps: 1 });
+    expect(d.confidence).toEqual({ level: 'low', reason: 'missing-measurement' });
+  });
+  it('does not judge flow on a pressurized basket', () => {
+    expect(run(at(14, { basketType: 'Pressurized (מקורית)', tasteTags: ['balanced'] })).change.kind).toBe('keep');
+  });
+  it('stops chasing grind after two moves without a usable time', () => {
+    const s = (n: number, grindSetting: number) =>
+      shot(n, { yieldStopGrams: null, tasteTags: ['sour'], grindSetting });
+    expect(run(s(20, 13), [s(18, 15), s(19, 14)]).change.kind).toBe('temp');
+  });
+  it('asks for a repeat when the stop was too far off', () => {
+    expect(run(at(28, { yieldStopGrams: 18, yieldGrams: 21 })).reason).toBe('stop-far-off');
+  });
+  it('draws no conclusion when the dose is off', () => {
+    expect(run(at(19, { doseGrams: 16.5 }))).toMatchObject({ change: { kind: 'repeat' }, reason: 'dose-off' });
+    expect(run(at(19, { doseGrams: 16.3 })).reason).toBe('too-fast');
+  });
+});
+
+describe('step 3: flow', () => {
+  it('allows 2 s of tolerance around 27–32 s', () => {
+    const t = { tasteTags: ['balanced' as const] };
+    expect(run(at(25, t)).change.kind).toBe('keep');
+    expect(run(at(34, t)).change.kind).toBe('keep');
+    expect(run(at(24, t)).reason).toBe('too-fast');
+    expect(run(at(35, t)).reason).toBe('too-slow');
+  });
+  it('does not let the judged shot shape its own range', () => {
+    expect(run(at(50, { rating: 7, tasteTags: ['bitter'] })).change).toMatchObject({ kind: 'grind', direction: 'coarser', steps: 2 });
+  });
+  it('uses a confirmed recipe range from earlier shots', () => {
+    const recipe = [10, 11].map((n) => shot(n, { rating: 9, brewTimeSec: 24 }));
+    expect(run(at(24, { tasteTags: ['balanced'] }), recipe).change.kind).toBe('keep');
+    expect(run(at(28, { tasteTags: ['balanced'] }), recipe).reason).toBe('too-slow');
+  });
+  it('gives the same answer whatever came later', () => {
+    const s = at(24, { tasteTags: ['balanced'] });
+    const later = [30, 31].map((n) => shot(n, { rating: 9, brewTimeSec: 24 }));
+    expect(run(s, later)).toEqual(run(s));
+  });
+});
+
+describe('step 4: every taste cell', () => {
+  const cell = (tag: Shot['tasteTags'][number], strength: 'thin' | 'right' | 'strong', sec = 29) => {
+    const c = run(at(sec, { tasteTags: [tag], strength })).change;
+    return c.kind === 'grind' ? c.direction : c.kind === 'offer-stop' ? c.to : c.kind;
+  };
+  it.each([
+    ['sour', 'thin', 'finer'], ['sour', 'right', 'finer'], ['sour', 'strong', 'finer'],
+    ['balanced', 'thin', 26], ['balanced', 'right', 'keep'], ['balanced', 'strong', 30],
+  ] as const)('%s and %s: %s', (tag, strength, expected) => {
+    expect(cell(tag, strength)).toBe(expected);
+  });
+  it.each(['thin', 'right', 'strong'] as const)('bitter and %s: coarser', (strength) => {
+    expect(cell('bitter', strength, 31)).toBe('coarser');
+  });
+  it('handles unclear tastes', () => {
+    expect(run(at(29)).reason).toBe('taste-missing');
+    const mixed = at(29, { tasteTags: ['sour', 'bitter'] });
+    expect(run(mixed).change.kind).toBe('repeat');
+    expect(run(mixed, [shot(19, { tasteTags: ['sour', 'dry'] })]).change).toMatchObject({ direction: 'coarser' });
+    const flat = run(at(28, { tasteTags: ['flat'] }));
+    expect(flat.change).toMatchObject({ direction: 'finer' });
+    expect(flat.confidence.level).toBe('low');
+    expect(run(at(31, { tasteTags: ['flat'] })).change).toMatchObject({ direction: 'coarser' });
+  });
+});
+
+describe('order of changes', () => {
+  const hot = at(31, { tasteTags: ['sour'], machineTemp: 'high' });
+  it('offers a stop once temperature was tried', () => {
+    expect(run(hot, [shot(19, { brewTimeSec: 31, tasteTags: ['sour'] })]).change)
+      .toEqual({ kind: 'offer-stop', from: 28, to: 30 });
+    expect(run(at(28, { tasteTags: ['bitter'], machineTemp: 'low' })).change)
+      .toEqual({ kind: 'offer-stop', from: 28, to: 26 });
+  });
+  it('does not repeat a declined or already accepted offer', () => {
+    expect(run(hot, [], { bag: { stopOfferDeclined: true } }).reason).toBe('stop-declined');
+    const at30 = { ...hot, yieldStopGrams: 30, yieldGrams: 33.5, brewTimeSec: 33 };
+    expect(run(at30, [], { bean: { acceptedStopGrams: 30 } }).reason).toBe('nothing-left');
+  });
+  it('asks for an accurate stop before offering another', () => {
+    const thin = { tasteTags: ['balanced' as const], strength: 'thin' as const };
+    expect(run(at(30, { ...thin, yieldStopGrams: 30, yieldGrams: 33.5 })).reason).toBe('stop-missed');
+    expect(run(at(30, { ...thin, yieldStopGrams: null })).reason).toBe('measure-stop-first');
+  });
+  it('goes back after a worse shot and does not suggest the failed move again', () => {
+    const first = shot(18, { brewTimeSec: 28, tasteTags: ['sour'] });
+    const worse = shot(19, { brewTimeSec: 31, grindSetting: 14, tasteTags: ['bitter'], vsPrevious: 'worse' });
+    const back = run(worse, [first]);
+    expect(back.change).toEqual({ kind: 'go-back', toShotId: first.id });
+    expect(back.next.grind).toBe(15);
+    expect(run(at(28, { tasteTags: ['sour'] }), [first, worse]).change.kind).toBe('temp');
+  });
+  it('does not go back to a shot whose own flow was wrong', () => {
+    const fast = shot(19, { brewTimeSec: 14, grindSetting: 17 });
+    expect(run(at(28, { tasteTags: ['sour'], vsPrevious: 'worse' }), [fast]).change.kind).toBe('grind');
+  });
+  it('offers the fixed stop back when an accepted stop was worse', () => {
+    const s = at(31, { yieldStopGrams: 30, yieldGrams: 33.5, tasteTags: ['bitter'], vsPrevious: 'worse' });
+    expect(run(s, [shot(19)], { bean: { acceptedStopGrams: 30 } }).change)
+      .toEqual({ kind: 'offer-stop', from: 30, to: 28 });
+  });
+});
+
+// ---- בדיקות נוספות: כל מסנן, סף וענף ----
+
+// מהחדש לישן: hist(a, b) => a הוא השוט שלפני הנשפט
+const hist = (...overs: Partial<Shot>[]) => overs.map((o, i) => shot(19 - i, o));
+const sour = { tasteTags: ['sour' as const] };
+const bitter = { tasteTags: ['bitter' as const] };
+const ok = { tasteTags: ['balanced' as const] };
+const thin = { tasteTags: ['balanced' as const], strength: 'thin' as const };
+const strong = { tasteTags: ['balanced' as const], strength: 'strong' as const };
+const uneven = { flowSeen: 'spurting' as const };
+const good = { rating: 9, tasteTags: ['sweet' as const] };
+const OTHERS: Partial<Shot>[] = [{ beanId: 'x' }, { grinderId: 'x' }, { bagId: 'x' }];
+
+// שישה שוטים בשקית ישנה, עם מספר שניות נתון לצעד
+const learnedAt = (sec: number): Shot[] => learned4.map((s) =>
+  ({ ...s, brewTimeSec: 29 + (15 - s.grindSetting) * sec }));
+
+describe('which shots are read', () => {
+  it('ignores a previous shot from another bean, grinder or bag, and excluded or choked ones', () => {
+    for (const other of [...OTHERS, { excluded: true }, { choked: true }]) {
+      expect(run(at(29, uneven), hist({ ...uneven, ...other })).reason).toBe('uneven-flow');
+    }
+    expect(run(at(29, uneven), hist(uneven)).reason).toBe('uneven-flow-twice');
+  });
+  it('takes the previous shot by date, in any journal order', () => {
+    const list = [shot(10, uneven), shot(19), shot(11, uneven)];
+    expect(run(at(29, uneven), list).reason).toBe('uneven-flow');
+    expect(run(at(29, uneven), [shot(10), shot(19, uneven), shot(11)]).reason).toBe('uneven-flow-twice');
+  });
+  it('ignores a shot with the same time or the same id', () => {
+    const s = at(29, uneven);
+    expect(run(s, [{ ...s, id: 'twin' }]).reason).toBe('uneven-flow');
+    expect(run(s, [shot(19, { ...uneven, id: s.id })]).reason).toBe('uneven-flow');
+  });
+  it('keeps the choke wall of the bean across bags, not of other beans or grinders', () => {
+    const fast = at(14, { grindSetting: 15 });
+    const choke = { choked: true, grindSetting: 15 };
+    expect(run(fast, hist({ ...choke, bagId: 'x' })).reason).toBe('grind-limit');
+    for (const other of [{ beanId: 'x' }, { grinderId: 'x' }]) {
+      expect(run(fast, hist({ ...choke, ...other })).change).toMatchObject({ to: 13 });
+    }
+  });
+  it('reads a recipe from other bags of the bean, not from other beans or grinders', () => {
+    const recipe = (over: Partial<Shot>) => [10, 11].map((n) => shot(n, { ...good, brewTimeSec: 24, ...over }));
+    expect(run(at(24, ok), recipe({ bagId: 'x' })).basis.recipe).not.toBeNull();
+    expect(run(at(24, ok), recipe({ beanId: 'x' })).basis.recipe).toBeNull();
+    expect(run(at(24, ok), recipe({ grinderId: 'x' })).basis.recipe).toBeNull();
+  });
+  it('learns the grinder from earlier shots and the judged one only', () => {
+    const s = shot(5, { bagId: 'old', grindSetting: 16, brewTimeSec: 25, ...ok });
+    expect(run(s, learned4.slice(0, 5)).basis.grinder).toEqual({ secPerStep: 4, shots: 6 });
+    expect(run(shot(2, ok), learned4).basis.grinder).toBeNull();
+  });
+  it('takes the typical drip from earlier shots and the judged one only', () => {
+    const wet = { yieldGrams: 32 };
+    const d = run(at(29, wet), [shot(18, wet), shot(19, wet)]);
+    expect(d.next).toMatchObject({ expectedFinal: 32, finalEstimated: false });
+    expect(run(at(29, wet), [shot(19, wet), shot(30, wet)]).next.finalEstimated).toBe(true);
+  });
+});
+
+describe('dose', () => {
+  const heavy = { doseGrams: 17 };
+  it('uses the median of the last 5 in the bag, from 3 shots on', () => {
+    expect(run(at(29, ok), hist(heavy, heavy)).next.dose).toBe(16);
+    expect(run(at(29, ok), hist(heavy, heavy, heavy)).next.dose).toBe(17);
+    expect(run(at(29, ok), hist(heavy, heavy, heavy, {}, {}, {}, {}, {})).next.dose).toBe(17);
+  });
+  it('prefers the recipe dose, rounded to one decimal', () => {
+    const r = { ...good, doseGrams: 16.15, bagId: 'x' };
+    expect(run(at(29, ok), hist(r, r)).next.dose).toBe(16.2);
+  });
+  it('tolerates exactly 0.3 g on both sides', () => {
+    for (const doseGrams of [15.7, 16.3]) expect(run(at(29, { ...ok, doseGrams })).reason).toBe('balanced');
+    for (const doseGrams of [15.69, 16.31]) expect(run(at(29, { ...ok, doseGrams })).reason).toBe('dose-off');
+  });
+  it('does not call a shot without a dose measured', () => {
+    expect(run(at(29, { doseGrams: 0 })).confidence.reason).toBe('missing-measurement');
+  });
+});
+
+describe('early exits', () => {
+  it('draws nothing from an excluded shot', () => {
+    const d = run(at(14, { excluded: true, choked: true }));
+    expect(d).toMatchObject({ change: { kind: 'repeat' }, reason: 'excluded' });
+    expect(d.next.grind).toBe(15);
+  });
+  it('repeats a choke at the coarse end of the scale', () => {
+    expect(run(at(19, { choked: true, grindSetting: 40 })).change).toEqual({ kind: 'repeat' });
+    expect(run(at(19, { choked: true, grindSetting: 39.5 })).change)
+      .toMatchObject({ to: 40, steps: 0.5 });
+  });
+  it('treats one-sided flow like spurting, and even flow as fine', () => {
+    expect(run(at(29, { flowSeen: 'one-sided' })).reason).toBe('uneven-flow');
+    expect(run(at(29, { flowSeen: 'even' })).reason).toBe('taste-missing');
+  });
+});
+
+describe('flow boundaries', () => {
+  it('is exact at the tolerance edges', () => {
+    expect(run(at(24.9, ok)).reason).toBe('too-fast');
+    expect(run(at(34.1, ok)).reason).toBe('too-slow');
+  });
+  it('moves 2 blind steps from a 10 s gap', () => {
+    const light = { bean: { roastLevel: 'light' as const } }; // מכוון ל-31
+    expect(run(at(21), [], light).change).toMatchObject({ steps: 2, to: 13 });
+    expect(run(at(21.1), [], light).change).toMatchObject({ steps: 1, to: 14 });
+    expect(run(at(41), [], light).change).toMatchObject({ direction: 'coarser', steps: 2, to: 17 });
+  });
+  it('rounds learned steps, between 1 and 3', () => {
+    expect(run(at(24, ok), learned4).change).toMatchObject({ steps: 1 });
+    expect(run(at(23.5, ok), learned4).change).toMatchObject({ steps: 2 });
+    expect(run(at(10, ok), learned4).change).toMatchObject({ steps: 3, to: 12 });
+    expect(run(at(24, ok), learnedAt(12)).change).toMatchObject({ kind: 'grind', steps: 1 });
+  });
+  it('still goes finer for a shot of under 6 s', () => {
+    expect(run(at(5)).change).toMatchObject({ direction: 'finer', steps: 2 });
+  });
+  it('stops at both ends of the scale', () => {
+    expect(run(at(14, { grindSetting: 1 })).change).toMatchObject({ to: 0, steps: 1 });
+    expect(run(at(14, { grindSetting: 0 })).reason).toBe('grind-limit');
+    expect(run(at(45, { grindSetting: 39 })).change).toMatchObject({ to: 40, steps: 1 });
+    expect(run(at(45, { grindSetting: 40 })).reason).toBe('grind-limit');
+  });
+  it('treats a scale step of 0 as 1', () => {
+    const s = at(14);
+    const d = decide({ shot: s, shots: [s], user, bean, bag, bags: [bag], grinder: { ...grinder, scaleStep: 0 } });
+    expect(d.change).toMatchObject({ to: 13, steps: 2 });
+  });
+  it('does not reject a far stop on a pressurized basket', () => {
+    const far = { yieldStopGrams: 18, yieldGrams: 21, ...ok };
+    expect(run(at(28, { ...far, basketType: 'Pressurized' })).reason).toBe('balanced');
+  });
+});
+
+describe('room to move', () => {
+  it('without a learned grinder, allows both directions at the exact middle only', () => {
+    expect(run(at(29.5, sour)).change).toMatchObject({ kind: 'grind', direction: 'finer' });
+    expect(run(at(29.5, bitter)).change).toMatchObject({ kind: 'grind', direction: 'coarser' });
+    expect(run(at(29.6, sour)).change.kind).toBe('temp');
+    expect(run(at(29.4, bitter)).change.kind).toBe('temp');
+  });
+  it('with a learned grinder, keeps the rounded prediction inside the range', () => {
+    expect(run(at(28.4, sour), learned4).change.kind).toBe('grind');
+    expect(run(at(28.5, sour), learned4).change.kind).toBe('temp');
+    expect(run(at(30.5, bitter), learned4).change).toMatchObject({ kind: 'grind', direction: 'coarser' });
+    expect(run(at(30.4, bitter), learned4).change.kind).toBe('temp');
+  });
+  it('gives flat no move without room, and splits at the middle', () => {
+    const flat = { tasteTags: ['flat' as const] };
+    expect(run(at(29.5, flat)).change).toMatchObject({ direction: 'finer' });
+    expect(run(at(29.6, flat)).change).toMatchObject({ direction: 'coarser' });
+    expect(run(at(29, flat), learned4).change.kind).toBe('repeat');
+    const blind = run(at(29, { ...flat, yieldStopGrams: null }));
+    expect(blind).toMatchObject({ change: { kind: 'repeat' }, reason: 'not-sweet' });
+  });
+  it('falls back to temperature when the grinder is at the end', () => {
+    expect(run(at(28, { ...sour, grindSetting: 0 })).change.kind).toBe('temp');
+  });
+});
+
+describe('grind moves without a usable time', () => {
+  const blind = { yieldStopGrams: null };
+  const move = (tag: typeof sour | typeof bitter, now: number, ...grinds: number[]) =>
+    run(at(29, { ...blind, ...tag, grindSetting: now }), hist(...grinds.map((grindSetting) => ({ grindSetting })))).change.kind;
+  it('counts only consecutive newest moves in the same direction', () => {
+    expect(move(sour, 14, 15)).toBe('grind');
+    expect(move(sour, 13, 14, 15)).toBe('temp');
+    expect(move(bitter, 17, 16, 15)).toBe('temp');
+    expect(move(bitter, 13, 14, 15)).toBe('grind');
+    expect(move(sour, 17, 16, 15)).toBe('grind');
+    expect(move(sour, 13, 13, 14, 15)).toBe('grind'); // ההזזה האחרונה לא הייתה בטחינה
+    expect(move(sour, 13, 14, 14, 15)).toBe('grind');
+  });
+});
+
+describe('temperature', () => {
+  const s = at(31, sour); // אין מקום לדק יותר
+  it('has no level above high or below low', () => {
+    expect(run(at(31, { ...sour, machineTemp: 'high' })).change).toEqual({ kind: 'offer-stop', from: 28, to: 30 });
+    expect(run(at(28, { ...bitter, machineTemp: 'low' })).change).toEqual({ kind: 'offer-stop', from: 28, to: 26 });
+    expect(run(at(28, bitter)).change).toEqual({ kind: 'temp', from: 'medium', to: 'low' });
+  });
+  it('reads the newest temperature change in a long history', () => {
+    const med = { machineTemp: 'medium' as const };
+    const low = { machineTemp: 'low' as const };
+    const high = { machineTemp: 'high' as const };
+    // השינוי האחרון היה כלפי מעלה: כבר נוסה
+    expect(run(s, hist(med, low, med)).change.kind).toBe('offer-stop');
+    expect(run(s, hist(med, med, low, high)).change.kind).toBe('offer-stop');
+    // השינוי האחרון היה כלפי מטה, וישן ממנו כלפי מעלה
+    expect(run(s, hist(med, high, low)).change.kind).toBe('temp');
+  });
+  it('does not repeat a temperature move that failed from these settings', () => {
+    const h = (worse: Shot['vsPrevious'], from: Partial<Shot> = {}) =>
+      run(s, hist({ grindSetting: 16 }, { machineTemp: 'high', vsPrevious: worse }, from)).change.kind;
+    expect(h('worse')).toBe('offer-stop');
+    expect(h('same')).toBe('temp');
+    expect(h('worse', { grindSetting: 20 })).toBe('temp');
+    // כישלון בכיוון ההפוך לא חוסם
+    expect(run(s, hist({ machineTemp: 'high' }, { machineTemp: 'low', vsPrevious: 'worse' }, {})).change.kind).toBe('temp');
+  });
+  it('does not repeat a grind move that failed from these settings', () => {
+    const h = (now: Shot, to: number) =>
+      run(now, hist({ grindSetting: 20 }, { grindSetting: to, vsPrevious: 'worse' }, {})).change.kind;
+    expect(h(at(28, sour), 14)).toBe('temp');
+    expect(h(at(28, sour), 16)).toBe('grind');
+    expect(h(at(31, bitter), 16)).toBe('temp');
+    expect(h(at(31, bitter), 14)).toBe('grind');
+  });
+});
+
+describe('offers', () => {
+  it('moves 2 g at a time towards the limit', () => {
+    const offer = (acceptedStopGrams: number, over: Partial<Shot>) => run(
+      at(29, { ...over, yieldStopGrams: acceptedStopGrams, yieldGrams: acceptedStopGrams + 3.5 }),
+      [], { bean: { acceptedStopGrams } },
+    ).change;
+    expect(offer(30, thin)).toEqual({ kind: 'offer-stop', from: 30, to: 28 });
+    expect(offer(26, strong)).toEqual({ kind: 'offer-stop', from: 26, to: 28 });
+    expect(offer(24, strong)).toEqual({ kind: 'offer-stop', from: 24, to: 26 });
+    expect(offer(32, thin)).toEqual({ kind: 'offer-stop', from: 32, to: 30 });
+    expect(offer(26, thin)).toEqual({ kind: 'repeat' });
+  });
+  it('accepts a stop up to exactly 1 g off', () => {
+    const stop = (yieldStopGrams: number) => run(at(29, { ...thin, yieldStopGrams })).reason;
+    expect(stop(29)).toBe('thin');
+    expect(stop(27)).toBe('thin');
+    expect(stop(29.1)).toBe('stop-missed');
+    expect(stop(26.9)).toBe('stop-missed');
+  });
+  it('keeps after a declined offer, and says nothing is left first', () => {
+    const declined = { bag: { stopOfferDeclined: true } };
+    expect(run(at(29, thin), [], declined)).toMatchObject({ change: { kind: 'keep' }, reason: 'stop-declined' });
+    const at26 = at(29, { ...thin, yieldStopGrams: 26, yieldGrams: 29.5 });
+    expect(run(at26, [], { ...declined, bean: { acceptedStopGrams: 26 } }).reason).toBe('nothing-left');
+  });
+});
+
+describe('going back', () => {
+  const worse = { ...sour, vsPrevious: 'worse' as const };
+  const back = (prev: Partial<Shot>, over: Partial<Shot> = {}) =>
+    run(at(28, { ...worse, ...over }), hist({ grindSetting: 17, ...prev })).change.kind;
+  it('needs a worse mark and a changed setting', () => {
+    expect(back({})).toBe('go-back');
+    expect(back({}, { vsPrevious: 'same' })).toBe('grind');
+    expect(back({ grindSetting: 15 })).toBe('grind');
+    expect(back({ grindSetting: 15, machineTemp: 'low' })).toBe('go-back');
+    expect(run(at(28, worse)).change.kind).toBe('grind');
+  });
+  it('needs the previous flow in range, with tolerance', () => {
+    expect(back({ brewTimeSec: 34 })).toBe('go-back');
+    expect(back({ brewTimeSec: 35 })).toBe('grind');
+    expect(back({ brewTimeSec: 5 })).toBe('grind');
+    expect(back({ yieldStopGrams: 18, yieldGrams: 21 })).toBe('grind');
+    expect(back({ yieldStopGrams: null })).toBe('go-back');
+  });
+  it('takes both settings from the previous shot', () => {
+    const d = run(at(28, worse), hist({ grindSetting: 17, machineTemp: 'low' }));
+    expect(d.next).toMatchObject({ grind: 17, temp: 'low' });
+  });
+  it('offers the fixed stop back only when the accepted stop is what changed', () => {
+    const accepted = { bean: { acceptedStopGrams: 30 } };
+    const now = (yieldStopGrams: number, over: Partial<Shot> = {}) =>
+      at(31, { ...bitter, vsPrevious: 'worse', yieldStopGrams, yieldGrams: yieldStopGrams + 3.5, ...over });
+    const reason = (s: Shot, prev: Partial<Shot> = {}, o = accepted) => run(s, hist(prev), o).reason;
+    expect(reason(now(31))).toBe('worse-than-previous');
+    expect(reason(now(29))).toBe('worse-than-previous');
+    expect(reason(now(31.1))).toBe('bitter');
+    expect(reason(now(30), { yieldStopGrams: 28.9 })).toBe('worse-than-previous');
+    expect(reason(now(30), { yieldStopGrams: 29 })).toBe('bitter');
+    expect(reason(now(30), { yieldStopGrams: null })).toBe('bitter');
+    expect(reason(now(30, { vsPrevious: 'same' }))).toBe('bitter');
+    expect(run(now(30), [], accepted).reason).toBe('bitter');
+    expect(run(now(28), hist({}), {}).reason).toBe('bitter');
+  });
+});
+
+describe('confidence of a decision', () => {
+  it('counts only comparable shots of this bag', () => {
+    expect(run(at(29, ok), hist({}, {})).confidence).toEqual({ level: 'medium', reason: 'enough-shots' });
+    for (const other of [...OTHERS, { yieldStopGrams: null }]) {
+      expect(run(at(29, ok), hist({}, other)).confidence.reason).toBe('few-shots');
+    }
+  });
+  it('credits the learned grinder only for a grind change', () => {
+    expect(run(at(29, ok), learned4).confidence.reason).toBe('few-shots');
+    expect(run(at(29, {}), []).confidence.reason).toBe('unclear-taste');
+  });
+});
+
+describe('gaps found by breaking the code', () => {
+  it('does not build the recipe from the judged shot', () => {
+    expect(run(at(29, good), hist(good)).basis.recipe).toBeNull();
+  });
+  it('counts 5 shots for the usual dose, not 4', () => {
+    const heavy = { doseGrams: 17 };
+    expect(run(at(29, ok), hist({}, {}, heavy, heavy, heavy)).next.dose).toBe(17);
+  });
+  it('stays on the scale when the choke wall is under it', () => {
+    const s = at(14, { grindSetting: 10 });
+    const d = decide({
+      shot: s, shots: [...hist({ choked: true, grindSetting: 5 }), s],
+      user, bean, bag, bags: [bag], grinder: { ...grinder, scaleMin: 10 },
+    });
+    expect(d.reason).toBe('grind-limit');
+  });
+  it('puts the change into the next recipe', () => {
+    expect(run(at(14)).next).toMatchObject({ grind: 13, temp: 'medium' });
+    expect(run(at(31, sour)).next).toMatchObject({ grind: 15, temp: 'high' });
+  });
+  it('is highly confident with a confirmed recipe', () => {
+    const r = { ...good, bagId: 'x' };
+    expect(run(at(29, ok), hist(r, r)).confidence).toEqual({ level: 'high', reason: 'recipe' });
+  });
+  it('accepts exactly 1 g off a decimal stop', () => {
+    const s = at(29, { ...thin, yieldStopGrams: 32.2, yieldGrams: 35.7 });
+    expect(run(s, [], { bean: { acceptedStopGrams: 31.2 } }).reason).toBe('thin');
+  });
+  it('counts sour and bitter as twice only when the previous shot was both', () => {
+    const mixed = { tasteTags: ['sour' as const, 'bitter' as const] };
+    expect(run(at(29, mixed), hist(sour)).reason).toBe('sour-and-bitter');
+  });
+});

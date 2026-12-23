@@ -98,9 +98,9 @@ export function decide(input: DecideInput): Decision {
   // על שוט טוב נאמר "להשאיר", ולכן המנה שלו היא הרגילה גם בשוט שאחריו.
   // על שוט טוב שהשפריץ או זרם לצד לא נאמר "להשאיר", ולכן הוא לא קובע מנה
   const goodAt = inBag.findIndex((s) => isGoodShot(s) && !uneven(s));
-  // אחרי שלושה שוטים היא קובעת רק אם ממשיכים איתה, אחרת ברור שחזרו למנה אחרת
+  // אחרי שלושה שוטים היא קובעת רק אם רובם ממשיכים איתה. מנה שגויה אחת לא אומרת שעברו למנה אחרת
   const holds = goodAt >= 0 && (goodAt < 3 || inBag.slice(0, 3)
-    .every((s) => Math.abs(s.doseGrams - inBag[goodAt].doseGrams) <= DOSE_TOLERANCE + EPS));
+    .filter((s) => Math.abs(s.doseGrams - inBag[goodAt].doseGrams) <= DOSE_TOLERANCE + EPS).length >= 2);
   const kept = holds ? inBag[goodAt].doseGrams : baseDose;
   const usualDose = Math.abs(kept - baseDose) > DOSE_TOLERANCE + EPS ? kept : baseDose;
 

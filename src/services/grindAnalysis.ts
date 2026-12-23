@@ -449,7 +449,7 @@ function buildConclusions({
   } else if (verdict) {
     out.push(
       `אין הכרעה בין טחינה ${verdict.best} ל-${verdict.other}: ההפרש ${verdict.deltaRating} נקודות `
-      + `קטן מדי מול פי שניים משגיאת המדידה (${verdict.needed.toFixed(2)}). מהשוטים האלה אי אפשר לדעת אם אחת מהן טובה יותר.`,
+      + `קטן מדי. צריך יותר מפי שניים משגיאת המדידה (${verdict.needed.toFixed(2)}) וגם ${MIN_RATING_GAP} לפחות. מהשוטים האלה אי אפשר לדעת אם אחת מהן טובה יותר.`,
     );
   }
 

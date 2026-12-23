@@ -301,9 +301,15 @@ describe('dose', () => {
     const before = (...last: Partial<Shot>[]) => run(now, hist(...last, { ...good, ...heavy }, recipe16, recipe16));
     expect(before(sour17, sour17, sour17)).toMatchObject({ reason: 'sour', next: { dose: 17 } });
     expect(before(sour17, sour17, sour17, sour17).reason).toBe('sour');
-    // סטייה של עד 0.3 גרם היא אותה מנה, ושוט אחד במנה אחרת כבר לא
-    expect(before(sour17, { ...sour, doseGrams: 16.7 }, sour17).reason).toBe('sour');
-    expect(before(sour17, { ...sour, doseGrams: 16.6 }, sour17).reason).toBe('dose-off');
+    // שוט אחד במנה שגויה לא משנה את המנה, בכל מקום מבין השלושה. שניים כן
+    const wrong = { ...sour, doseGrams: 16 };
+    expect(before(wrong, sour17, sour17)).toMatchObject({ reason: 'sour', next: { dose: 17 } });
+    expect(before(sour17, wrong, sour17).reason).toBe('sour');
+    expect(before(sour17, sour17, wrong).reason).toBe('sour');
+    expect(before(sour17, wrong, wrong)).toMatchObject({ reason: 'dose-off', next: { dose: 16 } });
+    // סטייה של עד 0.3 גרם היא אותה מנה
+    expect(before(sour17, { ...sour, doseGrams: 16.7 }, wrong).reason).toBe('sour');
+    expect(before(sour17, { ...sour, doseGrams: 16.6 }, wrong).reason).toBe('dose-off');
   });
   it('does not take the dose of a good shot that spurted or ran to one side', () => {
     for (const flowSeen of ['spurting', 'one-sided'] as const) {

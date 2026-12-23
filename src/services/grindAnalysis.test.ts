@@ -81,7 +81,7 @@ describe('analyzeGrind', () => {
     expect(pair(8)).toMatchObject({ verdict: { decisive: false }, winningTime: { decisive: false } });
     expect(pair(7)).toMatchObject({ verdict: { decisive: true }, winningTime: { decisive: true } });
     expect(pair(8).verdict?.needed).toBeCloseTo(1.1431, 4);
-    expect(pair(8).conclusions.join('\n')).toContain('קטן מדי מול פי שניים משגיאת המדידה (1.14).');
+    expect(pair(8).conclusions.join('\n')).toContain('ההפרש 1 נקודות קטן מדי. צריך יותר מפי שניים משגיאת המדידה (1.14) וגם 0.4 לפחות.');
     expect(pair(7).conclusions.join('\n')).toContain('(פי שניים משגיאת המדידה: 1.14).');
   });
   it('says which gap the time bands need, the same one that decides', () => {
@@ -97,6 +97,16 @@ describe('analyzeGrind', () => {
     for (const line of [open, decided]) expect(line).not.toContain('שגיאת');
     // גם במדגם גדול הפער חייב להיות מורגש
     expect(pair(8.7, 30).winningTime).toMatchObject({ needed: 0.4, decisive: false });
+  });
+  it('names the 0.4 minimum when only it stops the grinds from being decided', () => {
+    // 9.0 מול 8.7, 60 שוטים בכל צד: הפער גדול מפי שניים משגיאת המדידה
+    const result = analyze([
+      ...same(1, 60, { grindSetting: 15, rating: 9 }),
+      ...Array.from({ length: 60 }, (_, i) => shot(61 + i, { grindSetting: 14, rating: i % 10 < 7 ? 9 : 8 })),
+    ])!;
+    expect(result.verdict).toMatchObject({ decisive: false, deltaRating: 0.3 });
+    expect(result.conclusions.join('\n')).toContain('אין הכרעה בין טחינה 15 ל-14: ההפרש 0.3 נקודות קטן מדי. '
+      + 'צריך יותר מפי שניים משגיאת המדידה (0.26) וגם 0.4 לפחות. מהשוטים האלה אי אפשר לדעת');
   });
   it('gives the same answer to the same gap, whatever the averages are', () => {
     // 30 שוטים בכל צד: high מהם בדירוג top, והשאר נקודה מתחת
@@ -192,7 +202,7 @@ describe('analyzeGrind', () => {
     const out = text([
       ...same(1, 3, { grindSetting: 14, rating: 8 }), ...same(4, 3, { grindSetting: 15, rating: 8 }),
     ]);
-    expect(out).toContain('(1.14). מהשוטים האלה אי אפשר לדעת אם אחת מהן טובה יותר.');
+    expect(out).toContain('(1.14) וגם 0.4 לפחות. מהשוטים האלה אי אפשר לדעת אם אחת מהן טובה יותר.');
     expect(out).not.toContain('שתיהן');
     expect(out).toContain('הקשר בין הטחינה לזמן עדיין לא ברור. צריך לפחות 6 שוטים עם משקל עצירה, בשקית אחת ובכמה דרגות טחינה, וגם אז הקשר צריך להיות עקבי.');
     expect(out).not.toContain('בצעדים קטנים');

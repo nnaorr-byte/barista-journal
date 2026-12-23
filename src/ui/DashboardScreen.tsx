@@ -98,9 +98,9 @@ export function DashboardScreen({ beanId = '' }: { beanId?: string }) {
         )}
         {trend.direction !== 'insufficient' && (
           <p className="muted small" style={{ marginTop: 8, display: 'flex', gap: 7, alignItems: 'center' }}>
-            {trend.direction === 'up' && <><TrendIcon size={17} strokeWidth={2} /> <span>מגמה חיובית: {trend.previousAvg.toFixed(1)} ← {trend.recentAvg.toFixed(1)}</span></>}
-            {trend.direction === 'down' && <><TrendDownIcon size={17} strokeWidth={2} /> <span>מגמה שלילית: {trend.previousAvg.toFixed(1)} ← {trend.recentAvg.toFixed(1)}</span></>}
-            {trend.direction === 'stable' && <span>יציב סביב {trend.recentAvg.toFixed(1)}</span>}
+            {trend.direction === 'up' && <><TrendIcon size={17} strokeWidth={2} /> <span>מגמה חיובית בשקית האחרונה: {trend.previousAvg.toFixed(1)} ← {trend.recentAvg.toFixed(1)}</span></>}
+            {trend.direction === 'down' && <><TrendDownIcon size={17} strokeWidth={2} /> <span>מגמה שלילית בשקית האחרונה: {trend.previousAvg.toFixed(1)} ← {trend.recentAvg.toFixed(1)}</span></>}
+            {trend.direction === 'stable' && <span>יציב סביב {trend.recentAvg.toFixed(1)} בשקית האחרונה</span>}
           </p>
         )}
       </div>

@@ -589,9 +589,9 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
         )}
         {trend.direction !== 'insufficient' && (
           <p className="muted small" style={{ marginTop: 10, display: 'flex', gap: 7, alignItems: 'flex-start' }}>
-            {trend.direction === 'up' && <><TrendIcon size={17} strokeWidth={2} /> <span>מגמת שיפור! הדירוג הממוצע עלה מ-{trend.previousAvg.toFixed(1)} ל-{trend.recentAvg.toFixed(1)} בשוטים האחרונים.</span></>}
-            {trend.direction === 'down' && <><TrendDownIcon size={17} strokeWidth={2} /> <span>שים לב: הדירוג הממוצע ירד מ-{trend.previousAvg.toFixed(1)} ל-{trend.recentAvg.toFixed(1)}. אולי הפולים מתיישנים או שהמכונה צריכה ניקוי?</span></>}
-            {trend.direction === 'stable' && <span>יציבות: הדירוג הממוצע שלך נשאר סביב {trend.recentAvg.toFixed(1)} — עקביות היא שם המשחק.</span>}
+            {trend.direction === 'up' && <><TrendIcon size={17} strokeWidth={2} /> <span>מגמת שיפור בשקית הזו! הדירוג הממוצע עלה מ-{trend.previousAvg.toFixed(1)} ל-{trend.recentAvg.toFixed(1)} בשוטים האחרונים.</span></>}
+            {trend.direction === 'down' && <><TrendDownIcon size={17} strokeWidth={2} /> <span>שים לב: הדירוג הממוצע בשקית הזו ירד מ-{trend.previousAvg.toFixed(1)} ל-{trend.recentAvg.toFixed(1)}. אולי הפולים מתיישנים או שהמכונה צריכה ניקוי?</span></>}
+            {trend.direction === 'stable' && <span>יציבות: הדירוג הממוצע שלך בשקית הזו נשאר סביב {trend.recentAvg.toFixed(1)} — עקביות היא שם המשחק.</span>}
           </p>
         )}
       </div>

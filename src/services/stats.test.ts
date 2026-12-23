@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Shot } from '../domain/types';
 import { shot } from './coffee/testData';
-import { monthlyBreakdown, weeklySummary } from './stats';
+import { monthlyBreakdown, ratingTrend, weeklySummary } from './stats';
 
 describe('weeklySummary', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(2026, 5, 10, 12)); });
@@ -33,5 +33,23 @@ describe('monthlyBreakdown', () => {
       { month: '2026-05', shots: 3, avgRating: 8 },
       { month: '2026-06', shots: 1, avgRating: null },
     ]);
+  });
+});
+
+describe('ratingTrend', () => {
+  const rated = (bagId: string, ratings: number[]) =>
+    ratings.map((rating, i) => shot(i + 1, { bagId, rating }));
+  const previousBag = rated('bag-old', Array(11).fill(10));
+
+  it('does not call a new bag that keeps improving a drop', () => {
+    const shots = [...rated('bag-new', [10, 10, 10, 10, 9, 9, 9, 8, 7, 6]), ...previousBag];
+    expect(ratingTrend(shots)).toEqual({ direction: 'up', recentAvg: 9.8, previousAvg: 7.8 });
+  });
+  it('still reports a drop inside one bag', () => {
+    expect(ratingTrend(rated('bag-new', [7, 7, 7, 9, 9, 9]))).toMatchObject({ direction: 'down' });
+  });
+  it('says nothing until the latest bag has six shots', () => {
+    const shots = [...rated('bag-new', [6, 6, 6, 6, 6]), ...previousBag];
+    expect(ratingTrend(shots).direction).toBe('insufficient');
   });
 });

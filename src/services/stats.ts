@@ -88,7 +88,8 @@ export function topShots(shots: Shot[], n: number, worst = false): Shot[] {
   return sorted.slice(0, n);
 }
 
-// זיהוי מגמה: משווה את ממוצע 10 השוטים האחרונים ל-10 שלפניהם
+// זיהוי מגמה בתוך השקית האחרונה: עד 10 השוטים האחרונים שלה מול אלה שלפניהם.
+// לא חוצים שקיות: שוטי הכיול של שקית חדשה מול סוף השקית הקודמת נראו כמו ירידה.
 export interface Trend {
   direction: 'up' | 'down' | 'stable' | 'insufficient';
   recentAvg: number;
@@ -198,7 +199,8 @@ export function weeksBackWithData(shots: Shot[]): number {
 }
 
 export function ratingTrend(rawNewestFirst: Shot[]): Trend {
-  const shotsNewestFirst = analyzable(rawNewestFirst);
+  const bagId = rawNewestFirst[0]?.bagId;
+  const shotsNewestFirst = analyzable(rawNewestFirst).filter((s) => s.bagId === bagId);
   if (shotsNewestFirst.length < 6) {
     return { direction: 'insufficient', recentAvg: 0, previousAvg: 0 };
   }

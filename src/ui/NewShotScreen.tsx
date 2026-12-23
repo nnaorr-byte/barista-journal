@@ -13,9 +13,9 @@ import { isAnalyzable } from '../services/shotFilter';
 import type {
   AiAdvice, Bag, DialInSession, FlowSeen, MachineTempSetting, QualityLevel, Shot, ShotRecommendation, Strength, TasteTag,
 } from '../domain/types';
-import { Chips, CountUp, DialInLadder, Field, RatingPicker, ScreenSkeleton, StatTile, VsPreviousPicker } from './components';
-import { QUALITY_LABELS, TASTE_LABELS, TEMP_LABELS, recommendationConfidence } from './labels';
-import { BoltIcon, BrainIcon, CheckIcon, ChevronDownIcon, ClipboardIcon, CupIcon, PlusIcon, SaveIcon, StarIcon, TargetIcon, TimerIcon, TrophyIcon, WarnIcon } from './icons';
+import { Chips, DialInLadder, Field, LargeTitle, NumberRow, Range, RatingPicker, RecipeRow, ScreenSkeleton, Segmented, Switch, VsPreviousPicker } from './components';
+import { QUALITY_LABELS, TASTE_LABELS, TEMP_LABELS, isolateRanges, isolateText, recommendationConfidence } from './labels';
+import { BoltIcon, CheckIcon, ChevronDownIcon, ClipboardIcon, CupIcon, PlusIcon, SaveIcon, StarIcon, TargetIcon, TrophyIcon, WarnIcon } from './icons';
 import { Celebration } from './Celebration';
 import { AdviceBasis, StopOffer } from './AdviceParts';
 import { ShotCheckMessages, StrengthAndFlow, WeightFields } from './ShotInputs';
@@ -62,6 +62,12 @@ function beep(times: number, freq: number) {
 const TASTE_OPTIONS = (Object.entries(TASTE_LABELS) as [TasteTag, string][]).map(
   ([value, label]) => ({ value, label }),
 ).filter((o) => o.value !== 'watery'); // "מימי" נרשם עכשיו בשאלת העוצמה
+// קצר מספיק כדי ששני התאריכים ייכנסו לשורת הבחירה בטלפון
+const shortDate = (iso: string) =>
+  new Date(iso).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric', year: '2-digit' });
+const TEMP_OPTIONS = (Object.entries(TEMP_LABELS) as [MachineTempSetting, string][]).map(
+  ([value, label]) => ({ value, label }),
+);
 const QUALITY_OPTIONS = (Object.entries(QUALITY_LABELS) as [QualityLevel, string][]).map(
   ([value, label]) => ({ value, label }),
 );
@@ -122,20 +128,11 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   const [rating, setRating] = useState(0);
   // הדירוג המוחלט דחוס בקצה העליון; ההשוואה לקודם תופסת הפרשים שהוא מחמיץ
   const [vsPrevious, setVsPrevious] = useState<'better' | 'same' | 'worse' | null>(null);
-  // מגירת פירוט טעם — משאירה את שלב התוצאות רזה כברירת מחדל.
-  // נפתחת אוטומטית אם כבר יש נתוני עומק (טיוטה משוחזרת), וניתנת לסגירה חופשית.
-  const [showTasteDetail, setShowTasteDetail] = useState(false);
-  const tasteDetailCount = (body ? 1 : 0) + (crema ? 1 : 0) + (aftertaste ? 1 : 0);
-  // תווית "הסתר פירוט טעם" — מקור אחד לשני הכפתורים (המתג העליון + הכפתור במגירה)
-  const hideTasteLabel = `הסתר פירוט טעם${tasteDetailCount > 0 ? ` (${tasteDetailCount} נבחרו — נשמרים)` : ''}`;
-  // מתג המגירה — עוגן פוקוס קבוע לפתיחה ולסגירה
-  const tasteToggleRef = useRef<HTMLButtonElement>(null);
-  // מגירת ציוד — סלסלה + פורטפילטר כמעט לא משתנים שוט-לשוט, לכן מקופלים
-  // כברירת מחדל. נפתחת אוטומטית אם הערך שונה מברירת המחדל (טיוטה משוחזרת).
+  // ציוד, גוף, קרמה, אחרית חיך והערות: לא חובה וכמעט לא משתנים, ולכן במגירה אחת.
+  // נפתחת לבד כשבטיוטה משוחזרת יש שם משהו, כדי שלא "ייעלם"
   const DEFAULT_BASKET = 'IMS/מקצועית';
   const DEFAULT_PORTAFILTER = 'Bottomless';
-  const [showEquipment, setShowEquipment] = useState(false);
-  const equipmentToggleRef = useRef<HTMLButtonElement>(null);
+  const [showMore, setShowMore] = useState(false);
 
   // כיוון המעבר האחרון בין שלבים — קובע את כיוון אנימציית הכניסה (RTL)
   const stepDirRef = useRef<'fwd' | 'back'>('fwd');
@@ -217,11 +214,9 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
           setAftertaste(d.aftertaste ?? null); setNotes(d.notes ?? ''); setRating(d.rating ?? 0);
           setVsPrevious(d.vsPrevious ?? null);
           setStopNotMeasured(!!d.stopNotMeasured); setStrength(d.strength ?? null); setFlowSeen(d.flowSeen ?? null);
-          // טיוטה עם נתוני עומק — פותחים את מגירת הפירוט כדי שלא "ייעלמו"
-          if (d.body || d.crema || d.aftertaste) setShowTasteDetail(true);
-          // ציוד ששונה מברירת המחדל — פותחים את מגירת הציוד כדי שהשינוי לא "ייעלם"
-          if ((d.basketType && d.basketType !== DEFAULT_BASKET) ||
-              (d.portafilterType && d.portafilterType !== DEFAULT_PORTAFILTER)) setShowEquipment(true);
+          if (d.body || d.crema || d.aftertaste || d.notes
+            || (d.basketType && d.basketType !== DEFAULT_BASKET)
+            || (d.portafilterType && d.portafilterType !== DEFAULT_PORTAFILTER)) setShowMore(true);
           // חזרה לשלב שבו עצרנו — עם רשומת היסטוריה כדי ש-Back יעבוד
           if ((d.step === 'results' || (d.step === 'brew' && d.recommendation))) {
             setStep(d.step);
@@ -237,7 +232,10 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   // שמירה שקטה בכל שינוי (אחרי שהשחזור הסתיים)
   useEffect(() => {
     if (!draftReadyRef.current) return;
-    if (step === 'coach' || !beanId) {
+    // בחירה אוטומטית של השקית היחידה היא לא טיוטה: המשתמש עוד לא הזין כלום
+    const untouched = step === 'setup' && autoBagRef.current === bagId && bagId !== ''
+      && typedDose === null && grinderId === '' && grindSetting === '';
+    if (step === 'coach' || !beanId || untouched) {
       localStorage.removeItem(DRAFT_KEY);
       return;
     }
@@ -248,6 +246,17 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
       stopNotMeasured, strength, flowSeen,
     }));
   });
+
+  // שקית אחת פתוחה: אין מה לבחור, והיא נבחרת לבד
+  const autoBagRef = useRef('');
+  useEffect(() => {
+    if (!data || beanId || draftRestored || step !== 'setup' || data.bags.length !== 1) return;
+    const [only] = data.bags;
+    if (!data.beans.some((b) => b.id === only.beanId)) return;
+    autoBagRef.current = only.id;
+    setBeanId(only.beanId);
+    setBagId(only.id);
+  }, [data, beanId, draftRestored, step]);
 
   // הבזק ה"חשיבה" של ה-AI נמשך רגע קצר ואז נחשפת ההמלצה
   useEffect(() => {
@@ -374,7 +383,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     setTasteTags([]); setTasteOther(''); setStrength(null); setFlowSeen(null);
     setBody(null); setCrema(null); setAftertaste(null);
     setNotes(''); setRating(0); setVsPrevious(null); setChoked(false); setSeenWarnings('');
-    setShowTasteDetail(false); setShowEquipment(false);
+    setShowMore(false);
   }
 
   function computeRecommendation() {
@@ -565,9 +574,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   if (step === 'setup') {
     return (
       <div key="setup" className={stepAnim}>
+        <LargeTitle ref={headingRef}>הכנה</LargeTitle>
         <div className="card">
-          <h2 ref={headingRef} tabIndex={-1}><CupIcon size={20} /> שוט חדש — שלב 1: הכנה</h2>
-
           {[draftWarning, restoreWarning].map((warning, i) => warning && (
             <div key={i} className="one-var-banner" role="status" style={{ marginTop: 0, marginBottom: 12 }}>
               {warning}
@@ -585,41 +593,42 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
 
           {lastShot && (
             <div className="btn-row" style={{ marginTop: 0, marginBottom: 12 }}>
-              <button className="btn secondary" style={{ flex: 1 }} onClick={applyLastShot}>
+              <button className="btn small secondary" style={{ flex: 1 }} onClick={applyLastShot}>
                 <ClipboardIcon size={18} /> כמו הקודם
               </button>
-              <button
-                className="btn" style={{ flex: 1.4 }}
-                onClick={startQuickShot}
-              >
+              <button className="btn small secondary" style={{ flex: 1 }} onClick={startQuickShot}>
                 <BoltIcon size={18} /> שוט מהיר
               </button>
             </div>
           )}
 
           <Field label="סוג פולים">
-            <select value={selectedBean?.id ?? ''} onChange={(e) => { setBeanId(e.target.value); setBagId(''); }}>
+            <select value={selectedBean?.id ?? ''} onChange={(e) => {
+              const open = bags.filter((b) => b.beanId === e.target.value);
+              setBeanId(e.target.value);
+              setBagId(open.length === 1 ? open[0].id : '');
+            }}>
               <option value="">בחר פולים…</option>
               {beans.map((b) => (
-                <option key={b.id} value={b.id}>{b.name} — {b.roastery}</option>
+                <option key={b.id} value={b.id}>{[b.name, b.roastery].filter(Boolean).join(' — ')}</option>
               ))}
             </select>
           </Field>
 
           {beans.length === 0 && (
             <p className="muted small">
-              אין פולים במערכת. <button className="btn small" onClick={() => navigate('beans')}>הוסף פולים</button>
+              אין פולים במערכת. <button className="btn small secondary" onClick={() => navigate('beans')}>הוסף פולים</button>
             </p>
           )}
 
           {selectedBean && (
-            <Field label="שקית (לצורך מעקב טריות ומלאי)">
+            <Field label="שקית">
               <select value={selectedBag?.id ?? ''} onChange={(e) => setBagId(e.target.value)}>
                 <option value="">בחר שקית…</option>
                 {beanBags.map((b) => (
                   <option key={b.id} value={b.id}>
-                    נקלה: {b.roastDate ? new Date(b.roastDate).toLocaleDateString('he-IL') : 'לא ידוע'} · נפתחה:{' '}
-                    {b.openDate ? new Date(b.openDate).toLocaleDateString('he-IL') : 'לא ידוע'} · {b.weightGrams} גרם
+                    {[b.roastDate && `נקלתה ${shortDate(b.roastDate)}`, b.openDate && `נפתחה ${shortDate(b.openDate)}`,
+                      `${b.weightGrams} גרם`].filter(Boolean).join(' · ')}
                   </option>
                 ))}
               </select>
@@ -642,30 +651,28 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
             </div>
           )}
 
-          <div className="field-row">
-            <Field label="גרם קפה נכנס">
-              <input
-                type="number" step="0.1" min="5" max="25" inputMode="decimal"
-                value={dose} onChange={(e) => setTypedDose(e.target.value)}
-              />
-            </Field>
-            <Field label="מטחנה">
-              <select
-                value={currentGrinderId ?? ''}
-                onChange={(e) => setGrinderId(e.target.value)}
-              >
-                {grinders.map((g) => (
-                  <option key={g.id} value={g.id}>{g.name}</option>
-                ))}
-              </select>
-            </Field>
+          <Field label="מטחנה">
+            <select value={currentGrinderId ?? ''} onChange={(e) => setGrinderId(e.target.value)}>
+              {grinders.map((g) => (
+                <option key={g.id} value={g.id}>{g.name}</option>
+              ))}
+            </select>
+          </Field>
+          <div className="form-list">
+            <NumberRow label="מנה, גרם" value={dose} onChange={setTypedDose} step={0.1} />
           </div>
+        </div>
 
           {recipeShot && (
-            <button className="btn block" style={{ marginBottom: 10 }} onClick={applyRecipe}>
-              <StarIcon size={18} /> הכן לפי המתכון השמור ({recipeShot.doseGrams}←{recipeShot.yieldGrams} גרם
-              {recipeShot.yieldStopGrams ? `, עצירה ב-${recipeShot.yieldStopGrams}` : ''} · טחינה {recipeShot.grindSetting} · דירוג {recipeShot.rating}/10)
-            </button>
+            <>
+              <button className="btn block" onClick={applyRecipe}>
+                <StarIcon size={20} /> הכן לפי המתכון השמור
+              </button>
+              <p className="muted small" style={{ textAlign: 'center', margin: '8px 0 14px' }}>
+                {recipeShot.doseGrams}←{recipeShot.yieldGrams} גרם
+                {recipeShot.yieldStopGrams ? `, עצירה ב-${recipeShot.yieldStopGrams}` : ''} · טחינה {recipeShot.grindSetting} · דירוג {recipeShot.rating}/10
+              </p>
+            </>
           )}
 
           <button
@@ -673,9 +680,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
             disabled={!selectedBean || !selectedBag || !dose}
             onClick={() => computeRecommendation()}
           >
-            הצג המלצה והתחל חליטה ←
+            הצג המלצה והתחל חליטה
           </button>
-        </div>
       </div>
     );
   }
@@ -691,7 +697,6 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
             if (seconds > 0) setBrewTime(String(seconds));
             goStep('results');
           }}
-          onBack={() => history.back()}
         />
       </div>
     );
@@ -705,7 +710,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
       yieldStopGrams: stopNotMeasured ? null : parseNumber(yieldStop), brewTimeSec: parseNumber(brewTime) ?? 0,
     });
     const ratioLine = live.ratio !== null && (
-      <p className="muted small">
+      <p className="muted small" style={{ margin: '10px 0 0' }}>
         יחס 1:{live.ratio.toFixed(1)}
         {live.drip !== null && ` · טפטוף ${live.drip.toFixed(1)} גרם`}
         {live.flow !== null && ` · זרימה ${live.flow.toFixed(2)} גרם לשנייה`}
@@ -741,7 +746,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
 
     const ratingFields = (
       <>
-        <h3>דירוג אישי (1–10)</h3>
+        <h2 className="rate-head">דירוג <b>{rating || '—'}</b></h2>
         <RatingPicker value={rating} onChange={setRating} />
         {rating > 0 && rating <= 4 && (
           <p className="muted small" style={{ margin: '6px 0 0' }}>
@@ -756,15 +761,14 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     const saveArea = (
       <>
         {saveError && (
-          <div className="one-var-banner" role="alert" style={{ borderColor: 'var(--bad)', marginTop: 10 }}>
+          <div className="one-var-banner" role="alert" style={{ marginTop: 10 }}>
             {saveError}
           </div>
         )}
         <ShotCheckMessages check={check} asking={asking} />
         <div className="btn-row">
-          <button className="btn secondary" onClick={() => history.back()}>{quick ? '→ ביטול' : '→ חזרה'}</button>
           <button
-            className="btn" style={{ flex: 1 }}
+            className="btn block"
             disabled={check.missing.length > 0 || check.errors.length > 0 || saving}
             onClick={saveShot}
           >
@@ -778,94 +782,98 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     if (quick) {
       return (
         <div key="results" className={stepAnim}>
-          <div className="card accent">
-            <h2><BoltIcon size={20} /> שוט מהיר</h2>
-            <p className="muted small" style={{ marginTop: 0 }}>
-              אותן הגדרות כמו בשוט הקודם: טחינה {grindSetting}, טמפרטורה {TEMP_LABELS[temp]}. הזן את מה שנמדד עכשיו.
-            </p>
-            {weightFields}
+          <LargeTitle ref={headingRef}>שוט מהיר</LargeTitle>
+          <p className="title-sub">
+            אותן הגדרות כמו בשוט הקודם: טחינה {grindSetting}, טמפרטורה {TEMP_LABELS[temp]}. הזן את מה שנמדד עכשיו.
+          </p>
+          <div className="card">
+            <div className="form-list">
+              {weightFields}
+              <NumberRow label="זמן, שניות" value={brewTime} onChange={setBrewTime} step={1} />
+            </div>
             {ratioLine}
-            <Field label="זמן חליטה (שניות)">
-              <input type="number" inputMode="numeric" value={brewTime} onChange={(e) => setBrewTime(e.target.value)} />
-            </Field>
-            <h3>טעם</h3>
-            {tasteFields}
-            {ratingFields}
-            {saveArea}
           </div>
+          <div className="card"><h2>טעם</h2>{tasteFields}</div>
+          <div className="card">{ratingFields}</div>
+          {saveArea}
         </div>
       );
     }
 
     return (
       <div key="results" className={stepAnim}>
-        <div className="card">
-          <h2 ref={headingRef} tabIndex={-1}><ClipboardIcon size={20} /> שלב 3: תוצאות השוט</h2>
-
-          {draftRestored && (
-            <div className="one-var-banner" style={{ marginTop: 0, marginBottom: 12 }}>
-              שוחזרה טיוטה שלא הושלמה — הנתונים שהזנת נשמרו.
-              <div className="btn-row">
-                <button className="btn small secondary" onClick={discardDraft}>התחל שוט נקי</button>
-              </div>
+        <LargeTitle ref={headingRef}>איך יצא?</LargeTitle>
+        {draftRestored && (
+          <div className="card">
+            שוחזרה טיוטה שלא הושלמה. הנתונים שהזנת נשמרו.
+            <div className="btn-row">
+              <button className="btn small secondary" onClick={discardDraft}>התחל שוט נקי</button>
             </div>
-          )}
-
-          {weightFields}
-          {ratioLine}
-
-          <div className="field-row thirds">
-            <Field label="זמן (שניות)">
-              <input type="number" inputMode="numeric" value={brewTime} onChange={(e) => setBrewTime(e.target.value)} />
-            </Field>
-            <Field label={`דרגת טחינה (${selectedGrinder?.name ?? 'מטחנה'})`}>
-              <input type="number" step="0.1" inputMode="decimal" placeholder={recommendation?.grindSetting != null ? `מומלץ ${recommendation.grindSetting}` : ''} value={grindSetting} onChange={(e) => { setGrindSetting(e.target.value); grindForRef.current = { bagId, grinderId }; }} />
-            </Field>
-            <Field label="טמפרטורת מכונה">
-              <select value={temp} onChange={(e) => setTemp(e.target.value as MachineTempSetting)}>
-                {(Object.entries(TEMP_LABELS) as [MachineTempSetting, string][]).map(([v, l]) => (
-                  <option key={v} value={v}>{l}</option>
-                ))}
-              </select>
-            </Field>
           </div>
+        )}
 
-          {/* חניקה — לא תקלה בתיעוד אלא מדידה בפני עצמה: הקצה הדק */}
-          <label className="flag-toggle">
-            <input type="checkbox" checked={choked} onChange={(e) => setChoked(e.target.checked)} />
-            <span>המכונה נחנקה — הזרימה לא התחילה או ירדה לטפטוף</span>
-          </label>
+        <div className="card">
+          <div className="form-list">
+            {weightFields}
+            <NumberRow label="זמן, שניות" value={brewTime} onChange={setBrewTime} step={1} />
+            <NumberRow
+              label="דרגת טחינה" sub={selectedGrinder?.name} step={selectedGrinder?.scaleStep || 1}
+              placeholder={recommendation?.grindSetting != null ? `מומלץ ${recommendation.grindSetting}` : undefined}
+              value={grindSetting}
+              onChange={(v) => { setGrindSetting(v); grindForRef.current = { bagId, grinderId }; }}
+            />
+            {/* חניקה — לא תקלה בתיעוד אלא מדידה בפני עצמה: הקצה הדק */}
+            <Switch checked={choked} onChange={setChoked}>
+              המכונה נחנקה
+              <small className="muted" style={{ display: 'block' }}>הזרימה לא התחילה או ירדה לטפטוף</small>
+            </Switch>
+          </div>
           {choked && (
-            <p className="muted small" style={{ marginTop: 4 }}>
+            <p className="muted small" style={{ margin: '4px 0 0' }}>
               השוט יישמר ביומן ולא ייכנס לאף חישוב — חוץ מדבר אחד: דרגת הטחינה הזו נרשמת
               כקצה הדק של הפולים האלה, והמוח לא ישלח אליה שוב. אין צורך למלא זמן, טעם או דירוג.
             </p>
           )}
+          {ratioLine}
+          <h3>טמפרטורה</h3>
+          <Segmented label="טמפרטורת מכונה" options={TEMP_OPTIONS} value={temp} onChange={setTemp} />
+        </div>
 
-          {/* ציוד — סלסלה + פורטפילטר מקופלים כברירת מחדל (כמעט לא משתנים).
-              נפתחים אוטומטית כשהערך שונה מברירת המחדל, כמו מגירת הטעם. */}
+        <div className="card">
+          <h2>טעם</h2>
+          {tasteFields}
+        </div>
+
+        <div className="card">{ratingFields}</div>
+
+        <div className="card">
           <button
-            ref={equipmentToggleRef}
-            type="button"
-            className="btn secondary block"
-            aria-expanded={showEquipment}
-            onClick={() => setShowEquipment(!showEquipment)}
+            type="button" className="bean-group-btn"
+            aria-expanded={showMore} onClick={() => setShowMore(!showMore)}
           >
-            {showEquipment ? (
-              <>
-                <span style={{ display: 'inline-flex', transform: 'rotate(180deg)' }} aria-hidden="true">
-                  <ChevronDownIcon size={17} />
-                </span>{' '}
-                הסתר ציוד
-              </>
-            ) : (
-              <>
-                <PlusIcon size={17} /> ציוד: {basketType} · {portafilterType}
-              </>
-            )}
+            <span style={{ flex: 1, textAlign: 'start' }}>
+              <b>עוד פרטים</b>
+              <span className="muted small" style={{ display: 'block' }}>
+                גוף, קרמה, הערות וציוד: {isolateText(basketType)} · {isolateText(portafilterType)}
+              </span>
+            </span>
+            <span className="chev-turn" aria-hidden="true"><ChevronDownIcon size={20} /></span>
           </button>
-          <div className={`collapse ${showEquipment ? 'open' : ''}`}>
+          <div className={`collapse ${showMore ? 'open' : ''}`}>
             <div className="collapse-inner">
+              <h3>גוף (Body)</h3>
+              <Chips groupLabel="גוף" multi={false} options={QUALITY_OPTIONS} selected={body ? [body] : []} onToggle={(v) => setBody(body === v ? null : v)} />
+              <h3>קרמה (Crema)</h3>
+              <Chips groupLabel="קרמה" multi={false} options={QUALITY_OPTIONS} selected={crema ? [crema] : []} onToggle={(v) => setCrema(crema === v ? null : v)} />
+              <h3>אחרית חיך (Aftertaste)</h3>
+              <Chips groupLabel="אחרית חיך" multi={false} options={QUALITY_OPTIONS} selected={aftertaste ? [aftertaste] : []} onToggle={(v) => setAftertaste(aftertaste === v ? null : v)} />
+              <h3>הערות</h3>
+              <textarea
+                aria-label="הערות חופשיות"
+                placeholder="ריח, מראה הזרימה מה-Bottomless, הרגשה כללית…"
+                value={notes} onChange={(e) => setNotes(e.target.value)}
+              />
+              <h3>ציוד</h3>
               <div className="field-row">
                 <Field label="סוג סלסלה">
                   <select value={basketType} onChange={(e) => setBasketType(e.target.value)}>
@@ -882,79 +890,13 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
                   </select>
                 </Field>
               </div>
-              <p className="muted small" style={{ marginTop: -4, marginBottom: 0 }}>
+              <p className="muted small" style={{ margin: 0 }}>
                 Bottomless = פורטפילטר פתוח מלמטה שמראה את הזרימה · Pressurized = סלסלת הלחץ המקורית, סלחנית לטחינה
               </p>
             </div>
           </div>
-
-          <h3>טעם (אפשר לבחור כמה)</h3>
-          {tasteFields}
-
-          {/* פירוט טעם עמוק — מגירה מתקפלת שנפתחת ונסגרת בהחלקה.
-              ערכים שנבחרו נשמרים גם כשהמגירה סגורה.
-              המתג נשאר תמיד ב-DOM כדי שהפוקוס לא יאבד בפתיחה/סגירה. */}
-          <button
-            ref={tasteToggleRef}
-            type="button"
-            className="btn secondary block"
-            style={{ marginTop: 10 }}
-            aria-expanded={showTasteDetail}
-            onClick={() => setShowTasteDetail(!showTasteDetail)}
-          >
-            {showTasteDetail ? (
-              <>
-                <span style={{ display: 'inline-flex', transform: 'rotate(180deg)' }} aria-hidden="true">
-                  <ChevronDownIcon size={17} />
-                </span>{' '}
-                {hideTasteLabel}
-              </>
-            ) : (
-              <>
-                <PlusIcon size={17} />{' '}
-                {tasteDetailCount > 0
-                  ? `הצג פירוט טעם (${tasteDetailCount} נבחרו)`
-                  : 'הוסף פירוט טעם — גוף, קרמה, אחרית חיך'}
-              </>
-            )}
-          </button>
-          <div className={`collapse ${showTasteDetail ? 'open' : ''}`}>
-            <div className="collapse-inner">
-              <h3>גוף (Body)</h3>
-              <Chips groupLabel="גוף" multi={false} options={QUALITY_OPTIONS} selected={body ? [body] : []} onToggle={(v) => setBody(body === v ? null : v)} />
-              <h3>קרמה (Crema)</h3>
-              <Chips groupLabel="קרמה" multi={false} options={QUALITY_OPTIONS} selected={crema ? [crema] : []} onToggle={(v) => setCrema(crema === v ? null : v)} />
-              <h3>אחרית חיך (Aftertaste)</h3>
-              <Chips groupLabel="אחרית חיך" multi={false} options={QUALITY_OPTIONS} selected={aftertaste ? [aftertaste] : []} onToggle={(v) => setAftertaste(aftertaste === v ? null : v)} />
-
-              <button
-                type="button"
-                className="btn secondary small block"
-                style={{ marginTop: 12 }}
-                onClick={() => {
-                  setShowTasteDetail(false);
-                  // הכפתור הזה נעלם עם המגירה — מחזירים את הפוקוס למתג הקבוע
-                  tasteToggleRef.current?.focus();
-                }}
-              >
-                <span style={{ display: 'inline-flex', transform: 'rotate(180deg)' }} aria-hidden="true">
-                  <ChevronDownIcon size={16} />
-                </span>{' '}
-                {hideTasteLabel}
-              </button>
-            </div>
-          </div>
-
-          <h3>הערות חופשיות</h3>
-          <textarea
-            aria-label="הערות חופשיות"
-            placeholder="ריח, מראה הזרימה מה-Bottomless, הרגשה כללית…"
-            value={notes} onChange={(e) => setNotes(e.target.value)}
-          />
-
-          {ratingFields}
-          {saveArea}
         </div>
+        {saveArea}
       </div>
     );
   }
@@ -972,11 +914,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
       return (
         <div key="coach" className={stepAnim}>
           {celebrate && <Celebration onDone={stopCelebrate} />}
-          <div className="card accent">
-            <h2>
-              <BrainIcon size={20} />
-              {dialInSession ? ' כיול הפולים' : ' ההמלצה לשוט הבא'}
-            </h2>
+          <LargeTitle>{dialInSession ? 'כיול הפולים' : 'השוט הבא'}</LargeTitle>
+          <div className="card">
             {/* אזור חי לקורא מסך — קיים בשני מצבי ה-coach, הטקסט מוכרז כשמשתנה */}
             <p className="sr-only" role="status">מנתח את השוט…</p>
             <div className="ai-thinking">
@@ -995,11 +934,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     return (
       <div key="coach" className={stepAnim}>
         {celebrate && <Celebration onDone={stopCelebrate} />}
-        <div className="card accent">
-          <h2>
-            <BrainIcon size={20} />
-            {advice.dialIn ? ' כיול הפולים — ההמלצה לשוט הבא' : ' ההמלצה לשוט הבא'}
-          </h2>
+        <LargeTitle>{advice.dialIn ? 'כיול הפולים' : 'השוט הבא'}</LargeTitle>
+        <div className="card">
           <p className="sr-only" role="status">
             הניתוח מוכן: {nextStep}
           </p>
@@ -1044,14 +980,14 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
           </div>
 
           {multiVarWarning && (
-            <div className="one-var-banner" style={{ borderColor: 'var(--bad)', marginBottom: 10, display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+            <div className="one-var-banner" style={{ marginBottom: 10, display: 'flex', gap: 8, alignItems: 'flex-start' }}>
               <WarnIcon size={18} /> <span>{multiVarWarning}</span>
             </div>
           )}
           <div className="coach-section">
-            <p style={{ margin: '4px 0' }}>{advice.diagnosis}</p>
-            <p style={{ margin: '4px 0', fontWeight: 600 }}>{advice.instruction}</p>
-            <p style={{ margin: '4px 0' }}>{advice.expectedResult}</p>
+            <p style={{ margin: '4px 0' }}>{isolateRanges(advice.diagnosis)}</p>
+            <p style={{ margin: '4px 0', fontWeight: 600 }}>{isolateRanges(advice.instruction)}</p>
+            <p style={{ margin: '4px 0' }}>{isolateRanges(advice.expectedResult)}</p>
           </div>
           {advice.stopOffer && selectedBean && selectedBag && (
             <StopOffer
@@ -1122,7 +1058,7 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
 
           {savedShot && !advice.dialIn && (
             <button
-              className={`btn block ${markedFavorite ? 'secondary' : ''}`}
+              className="btn block secondary"
               style={{ marginTop: 12 }}
               disabled={markedFavorite}
               onClick={async () => {
@@ -1140,7 +1076,13 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
           )}
 
           <div className="btn-row">
-            <button className="btn" style={{ flex: 1 }} onClick={() => navigate('home')}>סיום — למסך הבית</button>
+            <button
+              // כשהמתכון מוכן לאישור, הוא הפעולה הראשית במסך
+              className={`btn ${advice.dialIn?.readyToConfirm && !dialInClosed ? 'secondary' : ''}`}
+              style={{ flex: 1 }} onClick={() => navigate('home')}
+            >
+              סיום
+            </button>
             <button
               className="btn secondary"
               onClick={() => {
@@ -1185,12 +1127,11 @@ async function checkOneVariable(shot: Shot, sessionId: string): Promise<string |
 }
 
 function BrewStep({
-  recommendation, beanName, onDone, onBack,
+  recommendation, beanName, onDone,
 }: {
   recommendation: ShotRecommendation;
   beanName: string;
   onDone: (seconds: number) => void;
-  onBack: () => void;
 }) {
   const [running, setRunning] = useState(false);
   // מעבר לשלב החליטה: פוקוס לכותרת כדי שהשלב יוכרז ומשתמש מקלדת לא יישאר על כפתור שנעלם
@@ -1265,7 +1206,7 @@ function BrewStep({
   const zoneLen = ((targetMax - targetMin) / ringMax) * CIRC;
   const inZone = elapsed >= targetMin && elapsed <= targetMax;
   const overZone = elapsed > targetMax;
-  const progressColor = overZone ? 'var(--bad)' : inZone ? 'var(--good)' : 'var(--accent)';
+  const progressColor = overZone ? 'var(--bad)' : inZone ? 'var(--good)' : 'var(--accent-strong)';
   // delight: הטבעת "מתרגשת" (זוהר פועם) בזמן שאתה בחלון היעד,
   // ופועמת פעם אחת ("בול!") אם עצרת בדיוק בתוכו.
   const zoneActive = running && inZone;
@@ -1286,20 +1227,45 @@ function BrewStep({
 
   return (
     <div>
-      {/* הטיימר למעלה */}
+      <LargeTitle ref={headingRef}>חליטה</LargeTitle>
+      {/* היעדים מעל הטיימר: מביטים בהם עם היד על המכונה, בלי לגלול */}
       <div className="card">
-        <h2 ref={headingRef} tabIndex={-1}><TimerIcon size={20} /> טיימר חליטה — יעד {targetMin}–{targetMax} שניות</h2>
+        <RecipeRow dose={recommendation.doseGrams} stop={recommendation.stopAtGrams} cup={recommendation.yieldGrams} />
+        <div className="verify-row" style={{ marginBottom: 0 }}>
+          <div className="verify-tile">
+            <span className="verify-label">שניות</span>
+            <span className="verify-value"><Range from={targetMin} to={targetMax} /></span>
+          </div>
+          {recommendation.grindSetting !== null && (
+            <div className="verify-tile">
+              <span className="verify-label">טחינה</span>
+              <span className="verify-value">{recommendation.grindSetting}</span>
+            </div>
+          )}
+          <div className="verify-tile">
+            <span className="verify-label">יחס</span>
+            <span className="verify-value">1:{recommendation.ratio.toFixed(1)}</span>
+          </div>
+          {recommendation.machineTemp !== 'medium' && (
+            <div className="verify-tile">
+              <span className="verify-label">טמפרטורה</span>
+              <span className="verify-value">{TEMP_LABELS[recommendation.machineTemp]}</span>
+            </div>
+          )}
+        </div>
+      </div>
+
         <div
           className={`timer-ring-wrap ${zoneActive ? 'zone-active' : ''} ${stoppedInZone ? 'zone-hit' : ''}`}
           dir="ltr"
         >
           <svg viewBox="0 0 220 220" className="timer-ring">
             {/* מסילה */}
-            <circle cx="110" cy="110" r={R} fill="none" stroke="var(--border-soft)" strokeWidth="10" />
+            <circle cx="110" cy="110" r={R} fill="none" stroke="var(--bg-elevated)" strokeWidth="11" />
             {/* אזור היעד */}
             <circle
               cx="110" cy="110" r={R} fill="none"
-              stroke="var(--good)" strokeOpacity="0.25" strokeWidth="10"
+              stroke="var(--good)" strokeOpacity="0.6" strokeWidth="11"
               strokeDasharray={`${zoneLen} ${CIRC - zoneLen}`}
               strokeDashoffset={-zoneStart}
               transform="rotate(-90 110 110)"
@@ -1307,7 +1273,7 @@ function BrewStep({
             {/* התקדמות */}
             <circle
               cx="110" cy="110" r={R} fill="none"
-              stroke={progressColor} strokeWidth="10" strokeLinecap="round"
+              stroke={progressColor} strokeWidth="11" strokeLinecap="round"
               strokeDasharray={`${progress * CIRC} ${CIRC}`}
               transform="rotate(-90 110 110)"
               style={{ transition: 'stroke 0.3s' }}
@@ -1315,7 +1281,7 @@ function BrewStep({
           </svg>
           {/* כפתור ההפעלה בתוך הטבעת */}
           <button
-            className={`timer-center ${running ? 'running' : ''}`}
+            className="timer-center glass"
             onClick={toggleTimer}
             aria-label={running ? 'עצור טיימר' : 'התחל טיימר'}
           >
@@ -1329,62 +1295,42 @@ function BrewStep({
             ) : (
               <>
                 <span
-                  className={`timer-display in-ring ${running ? 'running' : ''}`}
+                  className="timer-display"
                   style={overZone && running ? { color: 'var(--bad)' } : inZone && running ? { color: 'var(--good)' } : undefined}
                 >
                   {elapsed.toFixed(1)}
                 </span>
-                <span className="timer-center-hint">{running ? 'לחץ לעצירה' : 'לחץ להתחלה מחדש'}</span>
+                <span className="timer-center-hint">{running ? 'עצור' : 'מהתחלה'}</span>
               </>
             )}
           </button>
         </div>
-        <p className="muted small" style={{ textAlign: 'center', margin: '4px 0 0' }}>
-          {!running && elapsed === 0 && 'הטבעת הירוקה מסמנת את חלון היעד'}
-          {running && !inZone && !overZone && 'בדרך לחלון היעד…'}
-          {running && inZone && 'בתוך חלון היעד!'}
-          {running && overZone && 'חלון היעד חלף — שקול לעצור'}
-          {!running && elapsed > 0 && `נעצר על ${elapsed.toFixed(1)} שניות`}
-        </p>
-        <div className="btn-row">
-          <button className="btn secondary" onClick={onBack}>→ חזרה</button>
-          <button className="btn" style={{ flex: 1 }} onClick={() => onDone(Math.round(elapsed))}>
-            השוט מוכן — לתוצאות ←
-          </button>
-        </div>
-        <p className="muted small" style={{ marginTop: 8 }}>
-          אפשר לדלג על הטיימר ולהזין את הזמן ידנית במסך הבא.
-        </p>
-      </div>
+      <p className="muted timer-note">
+        {!running && elapsed === 0 && 'הקשת הירוקה היא חלון היעד'}
+        {running && !inZone && !overZone && 'בדרך לחלון היעד…'}
+        {running && inZone && 'בתוך חלון היעד!'}
+        {running && overZone && 'חלון היעד חלף — שקול לעצור'}
+        {!running && elapsed > 0 && `נעצר על ${elapsed.toFixed(1)} שניות`}
+      </p>
+      <button className={`btn block ${elapsed > 0 ? '' : 'secondary'}`} style={{ marginBottom: 14 }} onClick={() => onDone(Math.round(elapsed))}>
+        {elapsed > 0 ? 'השוט מוכן, לתוצאות' : 'דלג והזן זמן ידנית'}
+      </button>
 
-      {/* ההמלצה מתחת לטיימר */}
-      <div className="card accent">
-        <h2><TargetIcon size={20} /> ההמלצה עבור {beanName}</h2>
-        <div className="stat-grid">
-          <StatTile value={<CountUp value={recommendation.doseGrams} decimals={1} />} label="גרם נכנס" />
-          {recommendation.stopAtGrams !== null && (
-            <StatTile value={<CountUp value={recommendation.stopAtGrams} decimals={1} />} label="עצירה בפועל" />
-          )}
-          <StatTile value={<CountUp value={recommendation.yieldGrams} decimals={1} />} label="יעד סופי בכוס" />
-          <StatTile value={<><CountUp value={recommendation.brewTimeSecMin} />–<CountUp value={recommendation.brewTimeSecMax} /></>} label="יעד שניות" />
-          <StatTile value={<CountUp value={recommendation.ratio} decimals={1} prefix="1:" />} label="יחס" />
-          {recommendation.grindSetting !== null && <StatTile value={<CountUp value={recommendation.grindSetting} />} label="טחינה" />}
-          {recommendation.machineTemp !== 'medium' && (
-            <StatTile value={TEMP_LABELS[recommendation.machineTemp]} label="טמפרטורה" />
-          )}
-        </div>
+      <div className="card">
+        <h2>למה ככה</h2>
+        <p className="muted small" style={{ marginTop: 0 }}>{beanName}</p>
         <p className="muted small" style={{ marginTop: 8 }}>
           {recommendationConfidence(recommendation)}
         </p>
         {recommendation.reasons.length > 0 && (
           <>
             {/* השורה הראשית תמיד גלויה — השאר מתקפל */}
-            <p className="muted small" style={{ margin: '4px 0' }}>• {recommendation.reasons[0]}</p>
+            <p className="muted small" style={{ margin: '4px 0' }}>{isolateRanges(recommendation.reasons[0])}</p>
             {recommendation.reasons.length > 1 && (
               <details className="why-details">
                 <summary>למה ההמלצה הזו? ({recommendation.reasons.length - 1})</summary>
                 {recommendation.reasons.slice(1).map((r, i) => (
-                  <p key={i} className="muted small" style={{ margin: '4px 0' }}>• {r}</p>
+                  <p key={i} className="muted small" style={{ margin: '4px 0' }}>{isolateRanges(r)}</p>
                 ))}
               </details>
             )}
@@ -1392,9 +1338,9 @@ function BrewStep({
         )}
         {recommendation.beanNotes.length > 0 && (
           <>
-            <h3><ClipboardIcon size={17} /> הערות על הפולים</h3>
+            <h3>הערות על הפולים</h3>
             {recommendation.beanNotes.map((n, i) => (
-              <p key={i} className="small" style={{ margin: '4px 0', color: 'var(--crema)' }}>• {n}</p>
+              <p key={i} className="small" style={{ margin: '4px 0', color: 'var(--text)' }}>{isolateRanges(n)}</p>
             ))}
           </>
         )}
@@ -1410,7 +1356,7 @@ function QuickBagForm({ beanId, onCreated }: { beanId: string; onCreated: (bag: 
   const [price, setPrice] = useState('');
 
   return (
-    <div className="card" style={{ background: 'var(--bg-elevated)' }}>
+    <div style={{ marginBottom: 14 }}>
       <h3 style={{ marginTop: 0 }}>שקית חדשה לפולים האלה</h3>
       <div className="field-row">
         <Field label="תאריך קלייה (אם ידוע)">
@@ -1429,7 +1375,7 @@ function QuickBagForm({ beanId, onCreated }: { beanId: string; onCreated: (bag: 
         </Field>
       </div>
       <button
-        className="btn small"
+        className="btn block"
         onClick={async () => {
           const bag = await bagRepo.create({
             beanId,

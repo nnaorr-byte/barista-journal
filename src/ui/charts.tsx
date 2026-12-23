@@ -7,7 +7,7 @@
 // רק `from`), ולכן גרף שהאנימציה שלו לא רצה — reduced-motion, דפדפן ישן,
 // טאב מוסתר שמקפיא rAF — עדיין מוצג במלואו. ה-stagger נשלט דרך `--i`.
 
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { useRevealOnView } from './components';
 
 // אינדקס הסטאגר לאלמנט. התקרה עצמה יושבת ב-CSS (min(var(--i), N)).
@@ -17,9 +17,12 @@ const ACCENT = 'var(--accent)';
 const GRID = 'var(--border)';
 const INK_MUTED = 'var(--text-muted)';
 
-const W = 640;
-const H = 240;
-const M = { top: 14, right: 16, bottom: 30, left: 40 };
+// ה-viewBox ברוחב הכרטיס בטלפון, ולכן גודל הטקסט כאן הוא הגודל שרואים.
+// ב-640 הוא התכווץ פי שניים ולא היה קריא.
+const W = 312;
+const H = 196;
+const M = { top: 20, right: 10, bottom: 24, left: 32 };
+const FS = 12.5;
 
 export interface Point {
   label: string; // תווית ציר X (תאריך וכו')
@@ -54,7 +57,7 @@ export function LineChart({
 }: {
   points: Point[];
   unit?: string;
-  band?: { from: number; to: number; label?: string }; // רצועת יעד ברקע
+  band?: { from: number; to: number; label?: ReactNode }; // רצועת יעד ברקע
   overlay?: (number | null)[]; // סדרה נלווית (ממוצע נע) — קו מקווקו באותו גוון
   overlayLabel?: string;
   markers?: ChartMarker[];
@@ -80,6 +83,7 @@ export function LineChart({
 
   const path = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ');
   const ticks = niceTicks(min, max);
+  const shownMarkers = (markers ?? []).filter((m) => m.index > 0 && m.index < points.length);
 
   // תוויות X: ראשונה, אמצעית, אחרונה בלבד — נמנע מהתנגשויות
   const xLabelIdx = points.length <= 4
@@ -109,40 +113,31 @@ export function LineChart({
               y={y(band.to)} height={Math.max(0, y(band.from) - y(band.to))}
               fill={ACCENT} opacity="0.09"
             />
-            {band.label && (
-              <text x={W - M.right - 4} y={y(band.to) + 13} textAnchor="end" fontSize="10" fill={INK_MUTED}>
-                {band.label}
-              </text>
-            )}
           </g>
         )}
         {ticks.map((t) => (
           <g key={t} className="chart-axis">
             <line x1={M.left} x2={W - M.right} y1={y(t)} y2={y(t)} stroke={GRID} strokeWidth="1" opacity="0.5" />
-            <text x={M.left - 6} y={y(t) + 4} textAnchor="end" fontSize="11" fill={INK_MUTED}>
+            <text x={M.left - 6} y={y(t) + 4} textAnchor="end" fontSize={FS} fill={INK_MUTED}>
               {t}
             </text>
           </g>
         ))}
         {/* קווי הפרדה — מצוירים לפני הסדרה כדי שלא יחצו את הקו עצמו */}
-        {(markers ?? [])
-          .filter((m) => m.index > 0 && m.index < points.length)
-          .map((m) => {
-            const mx = (x(m.index) + x(m.index - 1)) / 2;
-            return (
-              <g key={`mk${m.index}`}>
-                <line
-                  x1={mx} x2={mx} y1={M.top} y2={M.top + ih}
-                  stroke={INK_MUTED} strokeWidth="1" strokeDasharray="3 4" opacity="0.55"
-                />
-                {m.label && (
-                  <text x={mx + 3} y={M.top + 9} fontSize="9" fill={INK_MUTED}>
-                    {truncate(m.label, 12)}
-                  </text>
-                )}
-              </g>
-            );
-          })}
+        {shownMarkers.map((m, n) => {
+          const mx = (x(m.index) + x(m.index - 1)) / 2;
+          return (
+            <g key={`mk${m.index}`}>
+              <line
+                x1={mx} x2={mx} y1={M.top} y2={M.top + ih}
+                stroke={INK_MUTED} strokeWidth="1" strokeDasharray="3 4" opacity="0.6"
+              />
+              {m.label && (
+                <text x={mx} y={M.top - 6} textAnchor="middle" fontSize={FS} fontWeight="700" fill={INK_MUTED}>{n + 1}</text>
+              )}
+            </g>
+          );
+        })}
         {/* pathLength=1 מנרמל את אורך הקו, כך שה-CSS מושך אותו בלי למדוד ב-JS */}
         <path
           className="chart-line" pathLength={1}
@@ -152,30 +147,36 @@ export function LineChart({
           /* הממוצע הנע כבר מקווקו — משיכת dash-offset הייתה מתנגשת בו, ולכן דהייה */
           <path className="chart-line-overlay" d={overlayPath} fill="none" stroke={ACCENT} strokeWidth="2" strokeDasharray="6 5" opacity="0.65" strokeLinejoin="round" />
         )}
-        {overlayPath && overlayLabel && (
-          <text className="chart-line-overlay" x={M.left + 4} y={M.top + 4} fontSize="10" fill={INK_MUTED}>
-            - - {overlayLabel}
-          </text>
-        )}
         {points.map((p, i) => (
-          <circle className="chart-dot" style={stagger(i)} key={i} cx={x(i)} cy={y(p.value)} r="4" fill={ACCENT}>
+          <circle className="chart-dot" style={stagger(i)} key={i} cx={x(i)} cy={y(p.value)} r={points.length > 20 ? 2.4 : 3.2} fill={ACCENT}>
             <title>{`${p.label}: ${p.value}${unit}`}</title>
           </circle>
         ))}
         {xLabelIdx.map((i) => (
-          <text className="chart-axis" key={i} x={x(i)} y={H - 8} textAnchor="middle" fontSize="11" fill={INK_MUTED}>
+          <text className="chart-axis" key={i} x={x(i)} y={H - 6} fontSize={FS} fill={INK_MUTED}
+            // בקצוות התווית נצמדת לשוליים, אחרת חציה מחוץ לגרף
+            textAnchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'}
+          >
             {points[i].label}
           </text>
         ))}
         {/* תווית ערך אחרון בלבד — תווית ישירה סלקטיבית */}
         <text
           className="chart-ink" style={stagger(points.length)}
-          x={x(points.length - 1)} y={y(points[points.length - 1].value) - 10}
-          textAnchor="middle" fontSize="12" fontWeight="700" fill="var(--text)"
+          x={W - M.right + 4} y={y(points[points.length - 1].value) - 9}
+          textAnchor="end" fontSize="13.5" fontWeight="700" fill="var(--text)"
         >
           {points[points.length - 1].value}{unit}
         </text>
       </svg>
+      {/* המקרא מתחת לגרף ולא בתוכו: שמות פולים ארוכים לא נחתכים ולא עולים על הקו */}
+      {(band?.label || overlayLabel || shownMarkers.some((m) => m.label)) && (
+        <div className="chart-legend" dir="rtl">
+          {band?.label && <span><i className="band" aria-hidden="true" />{band.label}</span>}
+          {overlayPath && overlayLabel && <span><i className="dash" aria-hidden="true" />{overlayLabel}</span>}
+          {shownMarkers.map((m, n) => m.label && <span key={m.index}><b>{n + 1}</b>{m.label}</span>)}
+        </div>
+      )}
     </div>
   );
 }
@@ -186,51 +187,25 @@ export function BarChart({ points, unit = '', maxValue }: { points: Point[]; uni
   const reveal = useRevealOnView<HTMLDivElement>({ repeat: true });
   if (points.length === 0) return <p className="muted small">אין נתונים עדיין.</p>;
 
-  // viewBox צר (312 — רוחב הכרטיס בטלפון) + הגבלת רוחב תצוגה — כך הטקסט
-  // מוצג בגודל קריא אמיתי (~13.5px) במקום להתכווץ פי שניים כמו ב-viewBox 640.
-  const BW = 312;
-  const rowH = 30;
-  const height = points.length * rowH + 8;
-  const labelW = 118;
-  const valueW = 42;
-  const barMax = BW - labelW - valueW - 14;
   const max = maxValue ?? Math.max(...points.map((p) => p.value)) * 1.05;
 
+  // HTML ולא SVG: השם בשורה משלו ונשבר כשהוא ארוך, במקום להיחתך
   return (
-    // dir=ltr כדי ש-textAnchor יתנהג עקבית; המחרוזות בעברית מוצגות נכון בזכות bidi
-    <div className="chart-wrap" dir="ltr" ref={reveal.ref}>
-      <svg
-        className="chart-svg" viewBox={`0 0 ${BW} ${height}`} role="img"
-        style={{ maxWidth: 380 }}
-        aria-label={`גרף השוואה: ${points.map((p) => `${p.label} ${formatVal(p.value)}${unit}`).join(', ')}`}
-      >
-        {points.map((p, i) => {
-          const barW = Math.max(3, (p.value / max) * barMax);
-          const yPos = i * rowH + 5;
-          return (
-            <g key={i} style={stagger(i)}>
-              <text className="chart-axis" x={BW - 4} y={yPos + 14} textAnchor="end" fontSize="13.5" fill="var(--text)">
-                {truncate(p.label, 16)}
-              </text>
-              {/* RTL: הבר גדל מימין לשמאל — scaleX סביב הקצה הימני, לא width */}
-              <rect
-                className="chart-bar-x"
-                x={BW - labelW - 8 - barW} y={yPos} width={barW} height={19} rx="4"
-                fill={ACCENT}
-              >
-                <title>{`${p.label}: ${p.value}${unit}`}</title>
-              </rect>
-              <text
-                className="chart-ink"
-                x={BW - labelW - 13 - barW} y={yPos + 14}
-                textAnchor="end" fontSize="13.5" fontWeight="700" fill="var(--text)"
-              >
-                {formatVal(p.value)}{unit}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
+    <div
+      className="chart-wrap" ref={reveal.ref} role="img"
+      aria-label={`גרף השוואה: ${points.map((p) => `${p.label} ${formatVal(p.value)}${unit}`).join(', ')}`}
+    >
+      {points.map((p, i) => (
+        <div key={i} className="hbar" style={stagger(i)}>
+          <div className="hbar-head">
+            <span>{p.label}</span>
+            <b><bdi>{formatVal(p.value)}{unit}</bdi></b>
+          </div>
+          <div className="hbar-track">
+            <i className="chart-bar-x" style={{ width: `${Math.max(2, (p.value / max) * 100)}%` }} />
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -270,7 +245,7 @@ export function ScatterChart({
   const px = (v: number) => M.left + ((v - minX) / (maxX - minX)) * iw;
   const py = (v: number) => M.top + ih - ((v - minY) / (maxY - minY)) * ih;
 
-  const xTicks = niceTicks(minX, maxX, 5);
+  const xTicks = niceTicks(minX, maxX, 4);
   const yTicks = niceTicks(minY, maxY, 4);
 
   return (
@@ -282,26 +257,28 @@ export function ScatterChart({
         {yTicks.map((t) => (
           <g key={`y${t}`} className="chart-axis">
             <line x1={M.left} x2={W - M.right} y1={py(t)} y2={py(t)} stroke={GRID} strokeWidth="1" opacity="0.5" />
-            <text x={M.left - 6} y={py(t) + 4} textAnchor="end" fontSize="11" fill={INK_MUTED}>{t}</text>
+            <text x={M.left - 6} y={py(t) + 4} textAnchor="end" fontSize={FS} fill={INK_MUTED}>{t}</text>
           </g>
         ))}
         {xTicks.map((t) => (
-          <text className="chart-axis" key={`x${t}`} x={px(t)} y={H - 8} textAnchor="middle" fontSize="11" fill={INK_MUTED}>{t}</text>
+          <text className="chart-axis" key={`x${t}`} x={px(t)} y={H - 6} textAnchor="middle" fontSize={FS} fill={INK_MUTED}>{t}</text>
         ))}
         {points.map((p, i) => (
           <circle
             className="chart-dot" style={stagger(i)}
-            key={i} cx={px(p.x)} cy={py(p.y)} r={p.highlight ? 7 : 5}
+            key={i} cx={px(p.x)} cy={py(p.y)} r={p.highlight ? 5 : 3.6}
             fill={p.highlight ? ACCENT : 'none'}
-            stroke={ACCENT} strokeWidth="2"
+            stroke={ACCENT} strokeWidth="1.6"
             opacity={p.highlight ? 1 : 0.55}
           >
             <title>{p.label}</title>
           </circle>
         ))}
-        <text x={W / 2} y={H - 22} textAnchor="middle" fontSize="10" fill={INK_MUTED}>{xLabel}</text>
-        <text x={14} y={M.top - 2} fontSize="10" fill={INK_MUTED}>{yLabel}</text>
       </svg>
+      <div className="chart-legend" dir="rtl">
+        <span>לגובה: {yLabel}</span>
+        <span>לרוחב: {xLabel}</span>
+      </div>
     </div>
   );
 }
@@ -313,7 +290,9 @@ export function Histogram({ bins, unit = '' }: { bins: Point[]; unit?: string })
   const reveal = useRevealOnView<HTMLDivElement>({ repeat: true });
   if (bins.every((b) => b.value === 0)) return <p className="muted small">אין נתונים עדיין.</p>;
   const max = Math.max(...bins.map((b) => b.value));
-  const iw = W - M.left - M.right;
+  // בלי ציר Y: המספר כתוב מעל כל עמודה
+  const left = 6;
+  const iw = W - left * 2;
   const ih = H - M.top - M.bottom;
   const barW = (iw / bins.length) * 0.72;
   const gap = iw / bins.length;
@@ -326,7 +305,7 @@ export function Histogram({ bins, unit = '' }: { bins: Point[]; unit?: string })
       >
         {bins.map((b, i) => {
           const h = max > 0 ? (b.value / max) * ih : 0;
-          const cx = M.left + gap * i + gap / 2;
+          const cx = left + gap * i + gap / 2;
           return (
             <g key={b.label} style={stagger(i)}>
               <rect
@@ -338,21 +317,17 @@ export function Histogram({ bins, unit = '' }: { bins: Point[]; unit?: string })
                 <title>{`${b.label}: ${b.value}${unit}`}</title>
               </rect>
               {b.value > 0 && (
-                <text className="chart-ink" x={cx} y={M.top + ih - h - 6} textAnchor="middle" fontSize="11" fontWeight="700" fill="var(--text)">
+                <text className="chart-ink" x={cx} y={M.top + ih - h - 6} textAnchor="middle" fontSize={FS} fontWeight="700" fill="var(--text)">
                   {b.value}
                 </text>
               )}
-              <text className="chart-axis" x={cx} y={H - 8} textAnchor="middle" fontSize="11" fill={INK_MUTED}>{b.label}</text>
+              <text className="chart-axis" x={cx} y={H - 6} textAnchor="middle" fontSize={FS} fill={INK_MUTED}>{b.label}</text>
             </g>
           );
         })}
       </svg>
     </div>
   );
-}
-
-function truncate(s: string, n: number): string {
-  return s.length > n ? s.slice(0, n - 1) + '…' : s;
 }
 
 function formatVal(v: number): string {

@@ -1,15 +1,16 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { bagRepo, beanRepo } from '../db/repositories';
 import { computeBagUsage } from '../services/stats';
-import { computeFreshness, formatDeadline, resolveRoastType } from '../services/freshness';
+import { AGED_OPTIMAL_DAYS, computeFreshness, formatDeadline, resolveRoastType } from '../services/freshness';
 import { DEFAULT_STOP_GRAMS } from '../services/coffee/target';
 import { analyzable } from '../services/shotFilter';
 import type { Bag, Bean, RoastLevel, RoastType, Shot } from '../domain/types';
-import { ConfirmButton, CountUp, EmptyState, Field, ScreenSkeleton, StatTile, useRevealOnView } from './components';
-import { ROAST_LEVELS, formatDate, ratingClass } from './labels';
-import { BeanIcon, CalendarIcon, PlusIcon, SaveIcon, TrashIcon, UndoIcon, WarnIcon } from './icons';
+import { ConfirmButton, EmptyState, Field, FreshTrack, ScreenSkeleton, Segmented, StatTile } from './components';
+import { Sheet } from './Sheet';
+import { ROAST_LEVELS, formatDate, ratingClass, shotsText } from './labels';
+import { BeanIcon, CalendarIcon, ChevronDownIcon, PlusIcon, SaveIcon, TrashIcon, UndoIcon, WarnIcon } from './icons';
 
 // אפשרויות כמות מוכנות לשקית קפה
 const BAG_SIZES = [
@@ -22,50 +23,31 @@ function bagSizeLabel(grams: number): string {
   return BAG_SIZES.find((s) => s.grams === grams)?.label ?? `${grams} גרם`;
 }
 
-// פס טריות: 0 עד 60 יום. הסמן זז לאורך הפס לפי גיל הטריות.
-//
-// שני שעונים, אותו רכיב. בקלייה טרייה יום 0 הוא הקלייה, והמדרג הוא זה
-// שהיה כאן תמיד (Degassing בהתחלה, שיא ~14, דעיכה מ-45). בקלייה ישנה
-// יום 0 הוא פתיחת השקית: אין שלב גזים, השימוש מיטבי עד 30 והדעיכה
-// מתחילה שם. אותו אורך פס (60 יום) — רק החלוקה הפנימית משתנה.
-const ROAST_GRADIENT =
-  'linear-gradient(90deg, var(--warn) 0%, var(--good) 12% 50%, var(--warn) 75%, var(--bad) 100%)';
-const OPENED_GRADIENT =
-  'linear-gradient(90deg, var(--good) 0%, var(--good) 50%, var(--warn) 60%, var(--bad) 100%)';
+const ROAST_TYPES = [
+  { value: 'fresh' as const, label: 'קלייה טרייה' },
+  { value: 'aged' as const, label: 'קלייה ישנה' },
+];
 
+// פס טריות: 0 עד 60 יום. הירוק הוא חלון השימוש הטוב, והסמן הוא היום.
+//
+// שני שעונים, אותו רכיב. בקלייה טרייה יום 0 הוא הקלייה: עד יום 5 הפולים
+// משחררים גזים, ומ-45 הטעם יורד. בקלייה ישנה יום 0 הוא פתיחת השקית:
+// אין שלב גזים, והשימוש מיטבי עד 30. אותם גבולות כמו ב-services/freshness.
 function FreshnessBar({ ageDays, scaleDays, clock }: {
   ageDays: number;
   scaleDays: number;
   clock: 'roast' | 'opened' | 'unknown';
 }) {
   const opened = clock === 'opened';
-  const pct = Math.max(0, Math.min(100, (ageDays / scaleDays) * 100));
-  // חשיפה בגלילה: המסילה נמשכת מיום 0 (scaleX על fresh-bar-fill), ואז
-  // הסמן נוסע ליום הנוכחי. אותה שפה של הגרפים במסך הנתונים.
-  const { ref, revealed } = useRevealOnView<HTMLDivElement>();
+  const [from, to] = opened ? [0, AGED_OPTIMAL_DAYS] : [5, 45];
+  const pct = (n: number) => `${Math.max(0, Math.min(100, (n / scaleDays) * 100))}%`;
   return (
-    <div style={{ margin: '6px 0' }} dir="ltr">
-      <div ref={ref} style={{ position: 'relative', height: 6, borderRadius: 999 }}>
-        <div className="fresh-bar-fill" style={{
-          position: 'absolute', inset: 0, borderRadius: 999,
-          background: opened ? OPENED_GRADIENT : ROAST_GRADIENT,
-          opacity: 0.55,
-        }} />
-        {/* fresh-dot נושא transition על left — הסמן מחליק למקומו כשמחליפים
-            שקית, כך שהפס נקרא כציר זמן ולא כגרפיקה סטטית */}
-        <div className="fresh-dot" style={{
-          position: 'absolute', top: '50%', left: `${revealed ? pct : 0}%`,
-          width: 12, height: 12, borderRadius: '50%',
-          background: 'var(--crema)', border: '2px solid var(--bg-elevated)',
-          transform: 'translate(-50%, -50%)', boxShadow: '0 0 6px rgba(0,0,0,0.4)',
-        }} />
-      </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>
-        {opened ? (
-          <><span>פתיחה</span><span>מיטבי עד 30י'</span><span>דד-ליין 60י'</span></>
-        ) : (
-          <><span>קלייה</span><span>שיא ~14י'</span><span>דד-ליין 60י'</span></>
-        )}
+    <div className="fresh-bar">
+      <FreshTrack windowStart={pct(from)} windowWidth={pct(to - from)} todayAt={pct(ageDays)} />
+      <div className="fresh-label muted">
+        <span>{opened ? 'פתיחה' : 'קלייה'}</span>
+        <span>{opened ? `מיטבי עד יום ${to}` : 'שיא סביב יום 14'}</span>
+        <span>דד-ליין, יום {scaleDays}</span>
       </div>
     </div>
   );
@@ -86,6 +68,8 @@ export function BeansScreen() {
   const [addingBagFor, setAddingBagFor] = useState<string | null>(null);
   // "תעודת סיום" לשקית שסומנה כרגע כנגמרה
   const [farewellBagId, setFarewellBagId] = useState<string | null>(null);
+  // שקיות שנגמרו הן היסטוריה, ולכן מקופלות
+  const [showFinished, setShowFinished] = useState<Record<string, boolean>>({});
 
   if (!data) return <ScreenSkeleton cards={3} tiles={0} />;
   const { beans, bags, shots, user } = data;
@@ -111,17 +95,37 @@ export function BeansScreen() {
       return b.createdAt.localeCompare(a.createdAt);
     });
 
+  const farewellBag = bags.find((b) => b.id === farewellBagId);
+
   return (
     <div>
-      <div className="card">
-        <h2><BeanIcon size={20} /> ניהול פולים</h2>
-        {!showForm && (
-          <button className="btn block" onClick={() => setShowForm(true)}><PlusIcon size={18} /> פולים חדשים</button>
-        )}
-        {showForm && <NewBeanForm onClose={() => setShowForm(false)} />}
-      </div>
+      <button className="btn secondary block" style={{ marginBottom: 14 }} onClick={() => setShowForm(true)}>
+        <PlusIcon size={20} /> פולים חדשים
+      </button>
+      {showForm && (
+        <Sheet locked title="פולים חדשים" onClose={() => setShowForm(false)}>
+          {(close) => <NewBeanForm onClose={() => close()} />}
+        </Sheet>
+      )}
+      {addingBagFor && (
+        <Sheet locked title="שקית חדשה" onClose={() => setAddingBagFor(null)}>
+          {(close) => <NewBagForm beanId={addingBagFor} onClose={() => close()} />}
+        </Sheet>
+      )}
+      {farewellBag && (
+        <Sheet title="השקית נגמרה" onClose={() => setFarewellBagId(null)}>
+          {(close) => (
+            <BagFarewell
+              bag={farewellBag} shots={shots}
+              beanName={beans.find((b) => b.id === farewellBag.beanId)?.name ?? ''}
+              onNewBag={() => close(() => setAddingBagFor(farewellBag.beanId))}
+              onClose={() => close()}
+            />
+          )}
+        </Sheet>
+      )}
 
-      {activeBeans.length === 0 && !showForm && (
+      {activeBeans.length === 0 && (
         <div className="card">
           <EmptyState icon={<BeanIcon size={40} />} text="אין פולים במערכת" hint="הוסף את הפולים הראשונים כדי להתחיל לתעד שוטים." />
         </div>
@@ -129,6 +133,8 @@ export function BeansScreen() {
 
       {activeBeans.map((bean) => {
         const beanBags = bags.filter((b) => b.beanId === bean.id);
+        const finishedCount = beanBags.filter((b) => b.finished).length;
+        const finishedOpen = showFinished[bean.id] ?? false;
         const beanShots = shots.filter((s) => s.beanId === bean.id);
         const rated = analyzable(beanShots);
         const avgRating = rated.length
@@ -138,20 +144,17 @@ export function BeansScreen() {
         return (
           <div key={bean.id} className="card">
             <h2>
-              {bean.name}
+              <span style={{ flex: 1 }}>{bean.name}</span>
               {avgRating !== null && (
-                <span className={`shot-rating ${ratingClass(avgRating)}`} style={{ minWidth: 38, height: 32, fontSize: '0.9rem' }}>
-                  {avgRating.toFixed(1)}
-                </span>
+                <span className={`shot-rating ${ratingClass(avgRating)}`}>{avgRating.toFixed(1)}</span>
               )}
             </h2>
-            <p className="muted small" style={{ margin: '2px 0 8px' }}>
-              {[bean.roastery, bean.originCountry, bean.variety, bean.process].filter(Boolean).join(' · ')}
-              {' · קלייה '}
-              {ROAST_LEVELS.find((r) => r.value === bean.roastLevel)?.label}
+            <p className="muted" style={{ margin: '0 0 6px' }}>
+              {[bean.roastery, bean.originCountry, bean.variety, bean.process,
+                `קלייה ${ROAST_LEVELS.find((r) => r.value === bean.roastLevel)?.label ?? ''}`,
+                shotsText(beanShots.length)].filter(Boolean).join(' · ')}
             </p>
             {bean.notes && <p className="small">{bean.notes}</p>}
-            <p className="muted small">{beanShots.length} שוטים סה״כ מהפולים האלה</p>
 
             {/* סוג הקלייה — קובע מאיזה תאריך נספרת הטריות */}
             <RoastTypePicker bean={bean} />
@@ -166,12 +169,24 @@ export function BeansScreen() {
               </p>
             )}
 
-            {beanBags.map((bag) => {
+            {[...beanBags].sort((a, b) => Number(a.finished) - Number(b.finished)).map((bag, i) => {
+              const toggle = bag.finished && i === beanBags.length - finishedCount && (
+                <button
+                  type="button" className="bean-group-btn bag" aria-expanded={finishedOpen}
+                  onClick={() => setShowFinished((p) => ({ ...p, [bean.id]: !finishedOpen }))}
+                >
+                  <span style={{ flex: 1, textAlign: 'start' }}>{finishedCount === 1 ? 'שקית אחת שנגמרה' : `${finishedCount} שקיות שנגמרו`}</span>
+                  <span className="chev-turn" aria-hidden="true"><ChevronDownIcon size={18} /></span>
+                </button>
+              );
+              if (bag.finished && !finishedOpen) return <Fragment key={bag.id}>{toggle}</Fragment>;
               const usage = computeBagUsage(bag, shots);
               const fresh = computeFreshness(bag.roastDate, bag.openDate, bean.roastType);
               return (
-                <div key={bag.id} style={{ background: 'var(--bg-elevated)', borderRadius: 10, padding: '10px 12px', marginBottom: 8 }}>
-                  <div className="small">
+                <Fragment key={bag.id}>
+                {toggle}
+                <div className="bag">
+                  <div>
                     <strong>שקית {bagSizeLabel(bag.weightGrams)}</strong>
                     {bag.finished && <span className="badge" style={{ marginInlineStart: 6 }}>נגמרה</span>}
                     {!bag.finished && fresh.stage !== 'unknown' && (
@@ -191,7 +206,7 @@ export function BeansScreen() {
                     </div>
                   )}
                   {!bag.finished && fresh.deadlineDate && (
-                    <div className="small" style={{ margin: '4px 0', color: fresh.stage === 'expired' ? 'var(--bad)' : 'var(--crema)', display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <div className="small" style={{ margin: '4px 0', color: fresh.stage === 'expired' ? 'var(--bad)' : 'var(--text)', display: 'flex', gap: 6, alignItems: 'center' }}>
                       {fresh.stage === 'expired' ? <WarnIcon size={16} /> : <CalendarIcon size={16} />}
                       <span>דד-ליין טריות: {formatDeadline(fresh.deadlineDate)}
                       {fresh.daysToDeadline !== null && fresh.daysToDeadline > 0 && ` · עוד ${fresh.daysToDeadline} ימים`}</span>
@@ -212,7 +227,7 @@ export function BeansScreen() {
                     </p>
                   )}
                   <div className="muted small">
-                    {usage.shotsCount} שוטים · נצרכו {usage.gramsUsed.toFixed(0)} גרם · נשארו ~{usage.gramsLeft.toFixed(0)} גרם
+                    {shotsText(usage.shotsCount)} · נצרכו {usage.gramsUsed.toFixed(0)} גרם · נשארו ~{usage.gramsLeft.toFixed(0)} גרם
                     {usage.costPerShot !== null && ` · ₪${usage.costPerShot.toFixed(1)} לשוט`}
                   </div>
                   {!bag.finished ? (
@@ -229,7 +244,7 @@ export function BeansScreen() {
                     <div className="btn-row" style={{ marginTop: 6 }}>
                       <button
                         className="btn small secondary"
-                        onClick={() => { setFarewellBagId(null); bagRepo.put({ ...bag, finished: false }); }}
+                        onClick={() => bagRepo.put({ ...bag, finished: false })}
                       >
                         <UndoIcon size={17} /> החזר שקית
                       </button>
@@ -237,26 +252,15 @@ export function BeansScreen() {
                         className="btn small danger"
                         label={<><TrashIcon size={17} /> מחק שקית</>}
                         confirmLabel="למחוק? העלויות לא ייספרו יותר — אישור"
-                        onConfirm={() => { setFarewellBagId(null); void bagRepo.remove(bag.id); }}
+                        onConfirm={() => { void bagRepo.remove(bag.id); }}
                       />
                     </div>
                   )}
-                  {farewellBagId === bag.id && (
-                    <BagFarewell
-                      bag={bag}
-                      beanName={bean.name}
-                      shots={shots}
-                      onNewBag={() => { setFarewellBagId(null); setAddingBagFor(bean.id); }}
-                      onClose={() => setFarewellBagId(null)}
-                    />
-                  )}
                 </div>
+                </Fragment>
               );
             })}
 
-            {addingBagFor === bean.id ? (
-              <NewBagForm beanId={bean.id} onClose={() => setAddingBagFor(null)} />
-            ) : (
               <div className="btn-row">
                 <button className="btn small secondary" onClick={() => setAddingBagFor(bean.id)}>
                   <PlusIcon size={17} /> שקית חדשה
@@ -268,7 +272,6 @@ export function BeansScreen() {
                   onConfirm={() => { void beanRepo.remove(bean.id); }}
                 />
               </div>
-            )}
           </div>
         );
       })}
@@ -287,26 +290,11 @@ function RoastTypePicker({ bean }: { bean: Bean }) {
   const set = (t: RoastType) => { void beanRepo.put({ ...bean, roastType: t }); };
   return (
     <div style={{ margin: '8px 0' }}>
-      <div className="chips" role="group" aria-label="סוג הקלייה">
-        {([
-          { v: 'fresh' as const, label: 'קלייה טרייה', hint: 'הטריות נספרת מתאריך הקלייה' },
-          { v: 'aged' as const, label: 'קלייה ישנה', hint: 'הטריות נספרת מפתיחת השקית' },
-        ]).map((o) => (
-          <button
-            key={o.v}
-            type="button"
-            className={`chip ${explicit && current === o.v ? 'selected' : ''}`}
-            aria-pressed={explicit && current === o.v}
-            onClick={() => set(o.v)}
-          >
-            {o.label}
-          </button>
-        ))}
-      </div>
-      <p className="muted small" style={{ marginTop: 4 }}>
+      <Segmented label="סוג הקלייה" options={ROAST_TYPES} value={explicit ? current : null} onChange={set} />
+      <p className="muted small" style={{ marginTop: 8 }}>
         {explicit
           ? (current === 'aged'
-            ? 'חלון הטריות נספר מפתיחת השקית: 0–30 שימוש מיטבי, 30–60 ירידה, 60 דד-ליין.'
+            ? 'חלון הטריות נספר מפתיחת השקית: מיטבי עד יום 30, אחר כך ירידה, ודד-ליין ביום 60.'
             : 'חלון הטריות נספר מתאריך הקלייה.')
           : 'לא נבחר סוג — הטריות נקבעת אוטומטית לפי הפער בין הקלייה לפתיחה, כמו עד היום.'}
       </p>
@@ -335,18 +323,18 @@ function BagFarewell({
     : null;
 
   return (
-    <div className="bag-farewell" role="status">
-      <h3>סיכום השקית — {beanName}</h3>
+    <div className="card">
+      <h2>{beanName}</h2>
       <div className="stat-grid">
-        <StatTile value={<CountUp value={usage.shotsCount} />} label="שוטים" />
-        <StatTile value={avg !== null ? <CountUp value={avg} decimals={1} /> : '—'} label="דירוג ממוצע" />
+        <StatTile value={usage.shotsCount} label="שוטים" />
+        <StatTile value={avg !== null ? avg.toFixed(1) : '—'} label="דירוג ממוצע" />
         {usage.costPerShot !== null && (
-          <StatTile value={<CountUp value={usage.costPerShot} decimals={1} prefix="₪" />} label="עלות לשוט" />
+          <StatTile value={`₪${usage.costPerShot.toFixed(1)}`} label="עלות לשוט" />
         )}
-        {daysOpen !== null && <StatTile value={<CountUp value={daysOpen} />} label="ימים מהפתיחה" />}
+        {daysOpen !== null && <StatTile value={daysOpen} label="ימים מהפתיחה" />}
       </div>
       {best && (
-        <p className="small" style={{ margin: '10px 0 4px', color: 'var(--crema)' }}>
+        <p className="small" style={{ margin: '10px 0 4px', color: 'var(--text)' }}>
           השוט הכי טוב: {best.doseGrams}←{best.yieldGrams} גרם · טחינה {best.grindSetting} · {best.brewTimeSec} שניות · דירוג {best.rating}/10
         </p>
       )}
@@ -358,8 +346,8 @@ function BagFarewell({
         </p>
       )}
       <div className="btn-row" style={{ marginTop: 4 }}>
-        <button className="btn small" onClick={onNewBag}><PlusIcon size={17} /> פתח שקית חדשה</button>
-        <button className="btn small secondary" onClick={onClose}>סגור</button>
+        <button className="btn" style={{ flex: 1 }} onClick={onNewBag}><PlusIcon size={18} /> פתח שקית חדשה</button>
+        <button className="btn secondary" onClick={onClose}>סגור</button>
       </div>
     </div>
   );
@@ -376,7 +364,7 @@ function NewBeanForm({ onClose }: { onClose: () => void }) {
   const [notes, setNotes] = useState('');
 
   return (
-    <div style={{ marginTop: 10 }}>
+    <div>
       <Field label="שם הפולים *">
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="למשל: Ethiopia Yirgacheffe" />
       </Field>
@@ -401,26 +389,13 @@ function NewBeanForm({ onClose }: { onClose: () => void }) {
           {ROAST_LEVELS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
         </select>
       </Field>
-      <Field label="סוג הקלייה">
-        <div className="chips" role="group" aria-label="סוג הקלייה">
-          {([
-            { v: 'fresh' as const, label: 'קלייה טרייה' },
-            { v: 'aged' as const, label: 'קלייה ישנה' },
-          ]).map((o) => (
-            <button
-              key={o.v} type="button"
-              className={`chip ${roastType === o.v ? 'selected' : ''}`}
-              aria-pressed={roastType === o.v}
-              onClick={() => setRoastType(o.v)}
-            >
-              {o.label}
-            </button>
-          ))}
-        </div>
-      </Field>
+      <div className="field">
+        <span className="field-label">סוג הקלייה</span>
+        <Segmented label="סוג הקלייה" options={ROAST_TYPES} value={roastType} onChange={setRoastType} />
+      </div>
       <p className="muted small" style={{ marginTop: -4 }}>
         {roastType === 'aged'
-          ? 'נקנו כשכבר היו ישנים — חלון הטריות ייספר מפתיחת השקית (0–30 מיטבי, 60 דד-ליין).'
+          ? 'נקנו כשכבר היו ישנים — חלון הטריות ייספר מפתיחת השקית (מיטבי עד יום 30, דד-ליין ביום 60).'
           : 'נקנו סמוך לקלייה — חלון הטריות נספר מתאריך הקלייה.'}
       </p>
 
@@ -428,9 +403,8 @@ function NewBeanForm({ onClose }: { onClose: () => void }) {
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="תווי טעם מהאריזה, רשמים…" />
       </Field>
       <div className="btn-row">
-        <button className="btn secondary" onClick={onClose}>ביטול</button>
         <button
-          className="btn" style={{ flex: 1 }} disabled={!name.trim()}
+          className="btn block" disabled={!name.trim()}
           onClick={async () => {
             const user = (await db.users.toArray())[0];
             await beanRepo.create({
@@ -461,7 +435,7 @@ function NewBagForm({ beanId, onClose }: { beanId: string; onClose: () => void }
   const effectiveWeight = isCustom ? parseInt(customWeight) || 0 : weight;
 
   return (
-    <div style={{ marginTop: 10 }}>
+    <div>
       <div className="field-row">
         <Field label="תאריך קלייה">
           <input type="date" value={roastDate} onChange={(e) => setRoastDate(e.target.value)} />
@@ -471,26 +445,17 @@ function NewBagForm({ beanId, onClose }: { beanId: string; onClose: () => void }
         </Field>
       </div>
 
-      <Field label="כמות בשקית">
-        <div className="chips">
-          {BAG_SIZES.map((s) => (
-            <button
-              key={s.grams} type="button"
-              className={`chip ${weight === s.grams ? 'selected' : ''}`}
-              onClick={() => setWeight(s.grams)}
-            >
-              {s.label}
-            </button>
-          ))}
-          <button
-            type="button"
-            className={`chip ${isCustom ? 'selected' : ''}`}
-            onClick={() => setWeight(-1)}
-          >
-            אחר
-          </button>
-        </div>
-      </Field>
+      <div className="field">
+        <span className="field-label">כמות בשקית</span>
+        <Segmented
+          label="כמות בשקית" value={isCustom ? 'other' : String(weight)}
+          options={[
+            { value: '250', label: '250 גרם' }, { value: '500', label: '500 גרם' },
+            { value: '1000', label: 'קילו' }, { value: 'other', label: 'אחר' },
+          ]}
+          onChange={(v) => setWeight(v === 'other' ? -1 : Number(v))}
+        />
+      </div>
       {isCustom && (
         <Field label="משקל מותאם (גרם)">
           <input type="number" inputMode="numeric" value={customWeight} onChange={(e) => setCustomWeight(e.target.value)} placeholder="למשל: 340" />
@@ -507,9 +472,8 @@ function NewBagForm({ beanId, onClose }: { beanId: string; onClose: () => void }
       )}
 
       <div className="btn-row">
-        <button className="btn small secondary" onClick={onClose}>ביטול</button>
         <button
-          className="btn small" disabled={effectiveWeight <= 0}
+          className="btn block" disabled={effectiveWeight <= 0}
           onClick={async () => {
             await bagRepo.create({
               beanId,

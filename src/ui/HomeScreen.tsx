@@ -13,27 +13,10 @@ import { nextShotRecommendation } from '../services/nextShot';
 import { analyzable } from '../services/shotFilter';
 import type { RoastLevel, Shot } from '../domain/types';
 import { AdviceBasis, StopOffer } from './AdviceParts';
-import { CountUp, DialInLadder, StatTile, EmptyState, ScreenSkeleton, useRevealOnView } from './components';
-import { confidenceText, ratingClass } from './labels';
-import { BeanIcon, ChevronDownIcon, CupIcon, LeafIcon, SaveIcon, SoapIcon, TargetIcon, TrendDownIcon, TrendIcon, WarnIcon } from './icons';
+import { CountUp, DialInLadder, FreshTrack, LargeTitle, Range, RecipeRow, StatTile, EmptyState, ScreenSkeleton } from './components';
+import { confidenceText, isolateRanges, rangeText, ratingClass, shotsText } from './labels';
+import { BeanIcon, ChevronDownIcon, CupIcon, ForwardIcon, LeafIcon, PlusIcon, SaveIcon, SoapIcon, TargetIcon, TrendDownIcon, TrendIcon, WarnIcon } from './icons';
 import type { Screen } from '../App';
-
-// מסילת הטריות. רכיב נפרד ולא JSX בתוך ה-IIFE, כי הוא מריץ hook — וגם
-// כי החשיפה שלו היא שלו: החלון גדל מתחילתו, ואז הסמן נוסע מיום 0 עד היום.
-function FreshTrack({ windowStart, windowWidth, todayAt }: {
-  windowStart: string;
-  windowWidth: string;
-  todayAt: string;
-}) {
-  const { ref, revealed } = useRevealOnView<HTMLDivElement>();
-  return (
-    <div className="fresh-track" ref={ref}>
-      <div className="fresh-window" style={{ insetInlineStart: windowStart, width: windowWidth }} />
-      {/* לפני החשיפה הסמן יושב על יום 0; ה-transition עושה את הנסיעה */}
-      <div className="fresh-today" style={{ insetInlineStart: revealed ? todayAt : '0%' }} />
-    </div>
-  );
-}
 
 // ===== שכבת ההתראות =====
 // התראה אחת מוצגת במלואה (הראשונה בסולם העדיפות), היתר נספרות ב-+N.
@@ -191,11 +174,11 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
     if (personalWindow) {
       const w = personalWindow;
       if (bagAge > w.to) {
-        freshnessNudge = { tone: 'warn', sub: `אחרי הטווח ${w.from}–${w.to} — שווה לסיים` };
+        freshnessNudge = { tone: 'warn', sub: `אחרי הטווח ${rangeText(w.from, w.to)} — שווה לסיים` };
       } else if (bagAge < w.from) {
-        freshnessNudge = { tone: 'good', sub: `נכנסת לטווח ${w.from}–${w.to} בעוד ${w.from - bagAge} ימים` };
+        freshnessNudge = { tone: 'good', sub: `נכנסת לטווח ${rangeText(w.from, w.to)} בעוד ${w.from - bagAge} ימים` };
       } else {
-        freshnessNudge = { tone: 'good', sub: `בתוך הטווח ${w.from}–${w.to}` };
+        freshnessNudge = { tone: 'good', sub: `בתוך הטווח ${rangeText(w.from, w.to)}` };
       }
     } else {
       // אין חלון אישי אמין — הערכת הטריות המקצועית (5–30 יום אידיאלי, דד-ליין 60)
@@ -318,97 +301,31 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
   return (
     <div>
       {/* ברכת פתיחה — כשיש שוטים בשבוע, השורה השנייה היא הסיכום השבועי ולחיצה עליה מנווטת אליו */}
-      <div className="home-greeting">
-        {week.count > 0 ? (
-          <button type="button" className="greeting-tap" onClick={() => navigate('weekly')}>
-            <span className="greeting-main">{greeting.main}</span>
-            <span className="greeting-sub">
-              {week.count} {week.count === 1 ? 'שוט' : 'שוטים'} השבוע
-              {week.avgRating !== null && <> · ממוצע {week.avgRating.toFixed(1)}</>}
-              {weekDiff !== null && weekDiff !== 0 && (
-                <b style={{ color: weekDiff > 0 ? 'var(--good)' : 'var(--warn)' }}>
-                  {' '}{weekDiff > 0 ? '‎↑' : '‎↓'}{Math.abs(weekDiff).toFixed(1)}
-                </b>
-              )}
-              {' · '}<span style={{ color: 'var(--crema)' }}>הקש לסיכום</span>
-            </span>
-          </button>
-        ) : (
-          <>
-            <span className="greeting-main">{greeting.main}</span>
-            <span className="greeting-sub">{greeting.sub}</span>
-          </>
-        )}
-      </div>
-
-      {/* שכבת ההתראות — ההתראה הדחופה ביותר, והשאר נספרות. אין שכבה כשאין התראות. */}
-      {lead && (
-        <div
-          className={`alert-layer${alertsOpen ? ' open' : ''}`}
-          style={{ ['--alert-tone' as string]: TONE_VAR[lead.tone] }}
-        >
-          <button
-            type="button"
-            className="alert-toggle"
-            aria-expanded={alertsOpen}
-            onClick={() => setAlertsOpen((v) => !v)}
-          >
-            {alertsOpen ? (
-              <span className="alert-head">
-                {alerts.length === 1 ? 'דבר אחד לטיפול' : `${alerts.length} דברים לטיפול`}
-              </span>
-            ) : (
-              <>
-                <span className="alert-ico">{lead.icon}</span>
-                <span className="small alert-text" role="status">
-                  {lead.title} · {lead.sub}
-                  <br />
-                  <b style={{ color: 'var(--alert-tone)' }}>{lead.cta}</b>
-                </span>
-                {alerts.length > 1 && <span className="alert-count">{`‎+${alerts.length - 1}`}</span>}
-              </>
+      <LargeTitle>{greeting.main}</LargeTitle>
+      {week.count > 0 ? (
+        <button type="button" className="title-sub" onClick={() => navigate('weekly')} aria-label={`${shotsText(week.count)} השבוע, לסיכום השבועי`}>
+          <span>
+            {shotsText(week.count)} השבוע
+            {week.avgRating !== null && <>, ממוצע {week.avgRating.toFixed(1)}</>}
+            {weekDiff !== null && weekDiff !== 0 && (
+              <b style={{ color: weekDiff > 0 ? 'var(--good)' : 'var(--warn)' }}>
+                {' '}{weekDiff > 0 ? '‎↑' : '‎↓'}{Math.abs(weekDiff).toFixed(1)}
+              </b>
             )}
-            <span className="alert-chevron"><ChevronDownIcon size={16} strokeWidth={1.9} /></span>
-          </button>
-          <div className={`collapse${alertsOpen ? ' open' : ''}`}>
-            <div className="collapse-inner">
-              {alerts.map((a) => (
-                <div key={a.key} className="alert-row" style={{ ['--alert-tone' as string]: TONE_VAR[a.tone] }}>
-                  <span className="alert-ico">{a.icon}</span>
-                  <span className="small alert-body">
-                    {a.title}
-                    <span className="muted alert-sub">{a.sub}</span>
-                    {a.isBackup && backupMsg && (
-                      <span className="alert-sub" style={{ color: 'var(--good)' }}>{backupMsg}</span>
-                    )}
-                  </span>
-                  {a.isBackup ? (
-                    <>
-                      <button className="btn small" onClick={a.action.onClick}>{a.action.label}</button>
-                      <button className="btn small secondary" onClick={() => setBackupDismissed(true)}>אחר כך</button>
-                    </>
-                  ) : (
-                    <button
-                      className={`btn small${a.action.secondary ? ' secondary' : ''}`}
-                      onClick={a.action.onClick}
-                    >
-                      {a.action.label}
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+          </span>
+          <ForwardIcon size={17} />
+        </button>
+      ) : (
+        <p className="title-sub">{greeting.sub}</p>
       )}
 
       {/* המלצת השוט הבא — הכרטיס הראשי, מודגש מעל השאר */}
-      <div className="card accent hero">
-        <h2><TargetIcon size={20} /> המלצת השוט הבא</h2>
+      <div className="card">
+        <h2>{recommendation || shots.length === 0 ? 'השוט הבא' : 'אין שקית פתוחה'}</h2>
         {recommendation && activeBagBean ? (
           <>
-            <div className="muted small" style={{ marginBottom: 7 }}>
-              {activeBagBean.name} · {activeBagBean.roastery}
+            <div className="muted">
+              {[activeBagBean.name, activeBagBean.roastery].filter(Boolean).join(' · ')}
             </div>
 
             {/* כיול פעיל — התהליך המיוחד מוצג במקום שבו מסתכלים לפני שוט */}
@@ -452,49 +369,25 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
                   />
                   {/* "הטווח שלך" כשהוא נגזר מהיומן, "טווח מומלץ" כשזה החלון המקצועי —
                       אחרת המספר נראה חיצוני, בזמן שהוא בא מהשוטים של נאור עצמו */}
-                  <span className="small fresh-label" style={{ color: past ? 'var(--warn)' : 'var(--good)' }}>
-                    {agedClock ? `יום ${bagAge} מהפתיחה` : `יום ${bagAge}`}
-                    {' · '}
-                    {agedClock
-                      ? `שימוש מיטבי עד ${freshWindow.to}`
-                      : `${personalWindow ? 'הטווח שלך' : 'טווח מומלץ'} ${freshWindow.from}–${freshWindow.to}`}
-                  </span>
+                  <div className="fresh-label">
+                    <span>{agedClock ? `יום ${bagAge} מהפתיחה` : `יום ${bagAge} מהקלייה`}</span>
+                    <span style={{ color: past ? 'var(--warn)' : 'var(--good)' }}>
+                      {agedClock
+                        ? `שימוש מיטבי עד ${freshWindow.to}`
+                        : <>{personalWindow ? 'הטווח שלך' : 'טווח מומלץ'} <Range from={freshWindow.from} to={freshWindow.to} /></>}
+                    </span>
+                  </div>
                 </div>
               );
             })()}
 
-            {/* המרשם: מנה → עצור ב־ → בכוס, שלושה מספרים בגודל זהה */}
-            <div className="recipe-row">
-              <div className="recipe-num">
-                <span className="recipe-label">מנה</span>
-                <span className="recipe-value"><CountUp value={recommendation.doseGrams} /></span>
-              </div>
-              {recommendation.stopAtGrams !== null && (
-                <>
-                  <span className="recipe-arrow">→</span>
-                  <div className="recipe-num">
-                    <span className="recipe-label">עצור ב־</span>
-                    <span className="recipe-value"><CountUp value={recommendation.stopAtGrams} /></span>
-                  </div>
-                </>
-              )}
-              <span className="recipe-arrow">→</span>
-              <div className="recipe-tail">
-                <div className="recipe-num">
-                  <span className="recipe-label cup">בכוס</span>
-                  <span className="recipe-value cup"><CountUp value={recommendation.yieldGrams} /></span>
-                </div>
-                <span className="recipe-unit">גרם</span>
-              </div>
-            </div>
-
-            <div className="recipe-divider" />
+            <RecipeRow count dose={recommendation.doseGrams} stop={recommendation.stopAtGrams} cup={recommendation.yieldGrams} />
 
             {/* שורת האימות: שלושת המשתנים שמאמתים את המרשם. הטחינה מודגשת רק כשהיא משתנה. */}
             <div className="verify-row">
               <div className="verify-tile">
                 <span className="verify-label">שניות</span>
-                <span className="verify-value">{recommendation.brewTimeSecMin}–{recommendation.brewTimeSecMax}</span>
+                <span className="verify-value"><Range from={recommendation.brewTimeSecMin} to={recommendation.brewTimeSecMax} /></span>
               </div>
               <div className="verify-tile">
                 <span className="verify-label">יחס</span>
@@ -513,7 +406,7 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
               )}
             </div>
 
-            {advice && <p className="small" style={{ margin: '0 0 8px' }}>{advice.instruction}</p>}
+            {advice && <p style={{ margin: '0 0 16px' }}>{isolateRanges(advice.instruction)}</p>}
             {advice?.stopOffer && activeBag && (
               <StopOffer
                 key={activeBag.id}
@@ -521,8 +414,8 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
                 fixedStop={user?.preferredStopGrams ?? DEFAULT_STOP_GRAMS}
               />
             )}
-            <button className="btn block" onClick={() => navigate('new-shot')}>
-              <CupIcon size={20} /> התחל שוט חדש
+            <button className="btn block" style={advice?.stopOffer ? { marginTop: 10 } : undefined} onClick={() => navigate('new-shot')}>
+              <CupIcon size={22} /> התחל שוט
             </button>
             <details className="why-details" style={{ marginTop: 8 }}>
               {/* הניסוח הספציפי נשמר לרגע שבו הטחינה באמת זזה — אחרת "למה טחינה 6?"
@@ -535,13 +428,22 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
               </summary>
               {advice ? (
                 <>
-                  <p className="muted small" style={{ margin: '0 0 4px' }}>{advice.diagnosis} {advice.expectedResult}</p>
+                  <p className="muted small" style={{ margin: '0 0 4px' }}>{isolateRanges(`${advice.diagnosis} ${advice.expectedResult}`)}</p>
                   <AdviceBasis advice={advice} />
                 </>
               ) : recommendation.reasons.map((r) => (
-                <p key={r} className="muted small" style={{ margin: '0 0 4px' }}>{r}</p>
+                <p key={r} className="muted small" style={{ margin: '0 0 4px' }}>{isolateRanges(r)}</p>
               ))}
             </details>
+          </>
+        ) : shots.length > 0 ? (
+          <>
+            <p style={{ margin: '0 0 16px' }}>
+              כל השקיות סומנו כנגמרו. פתח שקית חדשה, וההמלצה לשוט הבא תחזור לכאן.
+            </p>
+            <button className="btn block" onClick={() => navigate('beans')}>
+              <PlusIcon size={20} /> פתח שקית חדשה
+            </button>
           </>
         ) : (
           <>
@@ -557,9 +459,69 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
         )}
       </div>
 
+      {/* שכבת ההתראות — ההתראה הדחופה ביותר, והשאר נספרות. אין שכבה כשאין התראות. */}
+      {lead && (
+        <div
+          className="alert-layer"
+          style={{ ['--alert-tone' as string]: TONE_VAR[lead.tone] }}
+        >
+          <button
+            type="button"
+            className="alert-toggle"
+            aria-expanded={alertsOpen}
+            onClick={() => setAlertsOpen((v) => !v)}
+          >
+            {alertsOpen ? (
+              <span className="alert-head">
+                {alerts.length === 1 ? 'דבר אחד לטיפול' : `${alerts.length} דברים לטיפול`}
+              </span>
+            ) : (
+              <>
+                <span className="alert-ico">{lead.icon}</span>
+                <span className="alert-text" role="status">
+                  <b>{lead.title}</b>
+                  <span className="alert-sub">{lead.sub}. {lead.cta}</span>
+                </span>
+                {alerts.length > 1 && <span className="alert-count">{`‎+${alerts.length - 1}`}</span>}
+              </>
+            )}
+            <span className="chev-turn"><ChevronDownIcon size={18} /></span>
+          </button>
+          <div className={`collapse${alertsOpen ? ' open' : ''}`}>
+            <div className="collapse-inner">
+              {alerts.map((a) => (
+                <div key={a.key} className="alert-row" style={{ ['--alert-tone' as string]: TONE_VAR[a.tone] }}>
+                  <span className="alert-ico">{a.icon}</span>
+                  <span className="alert-body">
+                    {a.title}
+                    <span className="alert-sub">{a.sub}</span>
+                    {a.isBackup && backupMsg && (
+                      <span className="alert-sub" style={{ color: 'var(--good)' }}>{backupMsg}</span>
+                    )}
+                  </span>
+                  {a.isBackup ? (
+                    <>
+                      <button className="btn small" onClick={a.action.onClick}>{a.action.label}</button>
+                      <button className="btn small secondary" onClick={() => setBackupDismissed(true)}>אחר כך</button>
+                    </>
+                  ) : (
+                    <button
+                      className={`btn small${a.action.secondary ? ' secondary' : ''}`}
+                      onClick={a.action.onClick}
+                    >
+                      {a.action.label}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* סטטיסטיקה אישית */}
       <div className="card">
-        <h2><TrendIcon size={20} /> הסטטיסטיקה שלי</h2>
+        <h2>הסטטיסטיקה שלי</h2>
         <div className="stat-grid cols-3">
           <StatTile value={<CountUp value={shots.length} />} label="שוטים סה״כ" />
           <StatTile
@@ -599,7 +561,7 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
       {/* פולים אחרונים */}
       {recentBeanIds.length > 0 && (
         <div className="card">
-          <h2><BeanIcon size={20} /> הפולים האחרונים שלי</h2>
+          <h2>הפולים האחרונים שלי</h2>
           {recentBeanIds.map((id) => {
             const bean = beanMap.get(id);
             if (!bean) return null;
@@ -607,13 +569,15 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
             const rated = analyzable(beanShots);
             const avg = rated.length ? rated.reduce((a, s) => a + s.rating, 0) / rated.length : null;
             return (
-              <div key={id} className="shot-item" onClick={() => navigate('beans')}>
-                <div style={{ flex: 1 }}>
-                  <div>{bean.name}</div>
-                  <div className="muted small">{bean.roastery} · {beanShots.length} שוטים</div>
-                </div>
+              <button key={id} type="button" className="shot-item" onClick={() => navigate('beans')}>
+                <span style={{ flex: 1 }}>
+                  {bean.name}
+                  <span className="muted small" style={{ display: 'block' }}>
+                    {[bean.roastery, shotsText(beanShots.length)].filter(Boolean).join(' · ')}
+                  </span>
+                </span>
                 {avg !== null && <span className={`shot-rating ${ratingClass(avg)}`}>{avg.toFixed(1)}</span>}
-              </div>
+              </button>
             );
           })}
         </div>
@@ -622,7 +586,7 @@ export function HomeScreen({ navigate }: { navigate: (s: Screen) => void }) {
       {/* ימי ניקיון */}
       {shots.length > 0 && (
         <div className="card">
-          <h2><SoapIcon size={20} /> תחזוקה</h2>
+          <h2>תחזוקה</h2>
           <div className="stat-grid cols-3">
             {maintenance.map((m) => (
               <StatTile

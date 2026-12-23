@@ -4,9 +4,9 @@ import { analyzeGrind, NO_RESPONSE_TEXT } from '../services/grindAnalysis';
 import { makeInRange } from '../services/coffee/context';
 import { DEFAULT_STOP_GRAMS } from '../services/coffee/target';
 import { ScatterChart } from './charts';
-import { CountUp, EmptyState, StatTile } from './components';
-import { formatDateTime, shotWeights } from './labels';
-import { BulbIcon, GearIcon, TargetIcon, TimerIcon, TrophyIcon } from './icons';
+import { CountUp, EmptyState, Range, StatTile } from './components';
+import { formatDateTime, isolateRanges, rangeText, shotWeights } from './labels';
+import { GearIcon } from './icons';
 
 // ===== ניתוח טחינה =====
 // כרטיס אחד לכל השאלה "מה הטחינה תרמה בפולים האלה": טבלת הדרגות, שער
@@ -35,7 +35,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
   if (!beanId) {
     return (
       <div className="card">
-        <h2><GearIcon size={20} /> ניתוח טחינה</h2>
+        <h2>ניתוח טחינה</h2>
         <EmptyState
           icon={<GearIcon size={40} />}
           text="בחר פולים בודדים כדי לנתח טחינה"
@@ -48,7 +48,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
   if (!analysis) {
     return (
       <div className="card">
-        <h2><GearIcon size={20} /> ניתוח טחינה</h2>
+        <h2>ניתוח טחינה</h2>
         <EmptyState
           icon={<GearIcon size={40} />}
           text="אין עדיין שתי דרגות טחינה להשוות במטחנה ובמספור הנוכחיים."
@@ -73,7 +73,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
   return (
     <>
       <div className="card">
-        <h2><GearIcon size={20} /> ניתוח טחינה — {beanName}</h2>
+        <h2>ניתוח טחינה — {beanName}</h2>
         <p className="muted small" style={{ marginTop: 0 }}>
           {totalShots} שוטים ברי-ניתוח על {rows.length} דרגות טחינה: השוטים של הפולים האלה על המטחנה והמספור הנוכחיים.
           המטחנה: {grinderName}. הזמן בטבלה הוא מה שנמדד בפועל, ממוצע כשיש כמה שוטים על אותה דרגה.
@@ -107,7 +107,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
                     {/* טווח, כדי ששוט בודד לא ייראה כמו ממוצע ושפיזור לא ייעלם בממוצע */}
                     {r.minTimeSec !== null && r.maxTimeSec !== null && r.minTimeSec !== r.maxTimeSec && (
                       <span className="muted small" style={{ display: 'block' }}>
-                        {r.minTimeSec}–{r.maxTimeSec}
+                        <Range from={r.minTimeSec} to={r.maxTimeSec} />
                       </span>
                     )}
                   </td>
@@ -133,8 +133,8 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
 
       {/* מי טובה יותר — או שאין הכרעה */}
       {verdict && (
-        <div className={`card${verdict.decisive ? ' accent' : ''}`}>
-          <h2><TrophyIcon size={20} /> {verdict.decisive ? `הדרגה שעבדה: ${verdict.best}` : 'אין הכרעה בין הדרגות'}</h2>
+        <div className="card">
+          <h2>{verdict.decisive ? `הדרגה שעבדה: ${verdict.best}` : 'אין הכרעה בין הדרגות'}</h2>
           <div className="stat-grid cols-3">
             <StatTile value={<CountUp value={verdict.best} />} label="מובילה" />
             <StatTile value={<CountUp value={verdict.deltaRating} decimals={1} />} label={`פער מ-${verdict.other}`} />
@@ -151,7 +151,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
 
       {/* צעד טחינה → שניות. אותו מספר שההמלצות משתמשות בו */}
       <div className="card">
-          <h2><TimerIcon size={20} /> מה הטחינה עושה לזמן</h2>
+          <h2>מה הטחינה עושה לזמן</h2>
           {response ? (
             <div className="stat-grid">
               <StatTile
@@ -185,13 +185,13 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
 
       {/* זמן החילוץ המנצח — משווה רצועות זמן לפי הדירוג שהן מייצרות */}
       {winningTime && (
-        <div className={`card${winningTime.decisive ? ' accent' : ''}`}>
-          <h2><TimerIcon size={20} /> {winningTime.decisive ? 'זמן החילוץ המנצח' : 'זמני חילוץ'}</h2>
+        <div className="card">
+          <h2>{winningTime.decisive ? 'זמן החילוץ המנצח' : 'זמני חילוץ'}</h2>
           <p className="muted small" style={{ marginTop: 0 }}>הזמנים כאן מתוקנים לעצירה ב-{refStop} גרם.</p>
           <div className="stat-grid cols-3">
             {/* טווח = שני מספרים, ולכן שתי ספירות. הקו ביניהם נשאר במקומו */}
             <StatTile
-              value={<><CountUp value={winningTime.best.from} />–<CountUp value={winningTime.best.to} suffix="s" /></>}
+              value={<Range from={<CountUp value={winningTime.best.from} />} to={<CountUp value={winningTime.best.to} suffix="s" />} />}
               label="רצועת הזמן"
             />
             <StatTile value={<CountUp value={winningTime.best.avgRating} decimals={1} />} label="דירוג ממוצע" />
@@ -199,7 +199,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
             <StatTile
               value={winningTime.best.grindMajority
                 ? <CountUp value={winningTime.best.grindMode} />
-                : <><CountUp value={winningTime.best.grindMin} />–<CountUp value={winningTime.best.grindMax} /></>}
+                : <Range from={<CountUp value={winningTime.best.grindMin} />} to={<CountUp value={winningTime.best.grindMax} />} />}
               label="הטחינה שם"
             />
           </div>
@@ -219,14 +219,14 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
                   {winningTime.bands.map((b) => (
                     <tr key={`${b.from}-${b.to}`}>
                       <th style={{ whiteSpace: 'nowrap' }}>
-                        {b.from}–{b.to}s
+                        <Range from={b.from} to={b.to} suffix="s" />
                         {b === winningTime.best && winningTime.decisive
                           && <span className="badge accent" style={{ marginInlineStart: 6 }}>מנצחת</span>}
                       </th>
                       <td>{b.shots}</td>
                       <td style={{ fontWeight: 700 }}>{b.avgRating.toFixed(1)}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>
-                        {b.grindMin === b.grindMax ? b.grindMin : `${b.grindMin}–${b.grindMax}`}
+                        {b.grindMin === b.grindMax ? b.grindMin : <Range from={b.grindMin} to={b.grindMax} />}
                       </td>
                     </tr>
                   ))}
@@ -240,7 +240,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
               ? `הפער מהרצועה הבאה הוא ${winningTime.delta.toFixed(1)} נקודות. ${neededText} זו רצועת זמן אמיתית ולא מקרה.`
               : winningTime.runnerUp
                 ? `הפער מהרצועה הבאה הוא ${winningTime.delta.toFixed(1)} נקודות. ${neededText} הרצועה מובילה, אבל עדיין לא מוכחת.`
-                : `רק ברצועה אחת, ${winningTime.best.from}–${winningTime.best.to} שניות, יש לפחות 3 שוטים שאפשר להשוות. אין רצועה שנייה להשוות אליה.`}
+                : `רק ברצועה אחת, ${rangeText(winningTime.best.from, winningTime.best.to)} שניות, יש לפחות 3 שוטים שאפשר להשוות. אין רצועה שנייה להשוות אליה.`}
             {' '}הרצועות נגזרות מטווח הזמנים שלך בפועל, לא מסולם קבוע.
           </p>
         </div>
@@ -249,18 +249,18 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
       {/* האזור המנצח — טווח טחינה וזמן, לא נקודה אחת */}
       {sweetSpot && (
         <div className="card">
-          <h2><TargetIcon size={20} /> איפה יצאו השוטים הכי טובים</h2>
+          <h2>איפה יצאו השוטים הכי טובים</h2>
           <div className="stat-grid cols-3">
             <StatTile
               value={sweetSpot.grindMin === sweetSpot.grindMax
                 ? <CountUp value={sweetSpot.grindMin} />
-                : <><CountUp value={sweetSpot.grindMin} />–<CountUp value={sweetSpot.grindMax} /></>}
+                : <Range from={<CountUp value={sweetSpot.grindMin} />} to={<CountUp value={sweetSpot.grindMax} />} />}
               label="טווח טחינה"
             />
             <StatTile
               value={sweetSpot.timeMin === sweetSpot.timeMax
                 ? <CountUp value={sweetSpot.timeMin} suffix="s" />
-                : <><CountUp value={sweetSpot.timeMin} />–<CountUp value={sweetSpot.timeMax} suffix="s" /></>}
+                : <Range from={<CountUp value={sweetSpot.timeMin} />} to={<CountUp value={sweetSpot.timeMax} suffix="s" />} />}
               label={`טווח זמן ל-${refStop} גרם`}
             />
             <StatTile value={<CountUp value={sweetSpot.shots} />} label={`שוטים ${sweetSpot.minRating}+`} />
@@ -268,7 +268,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
           <p className="muted small" style={{ marginTop: 10 }}>
             {sweetSpot.grindMajority
               ? <>רוב השוטים הטובים נחתו על טחינה <b>{sweetSpot.grindMode}</b></>
-              : <>השוטים הטובים נחתו על טחינה <b>{sweetSpot.grindMin}–{sweetSpot.grindMax}</b></>}, בזמן ממוצע של{' '}
+              : <>השוטים הטובים נחתו על טחינה <b><Range from={sweetSpot.grindMin} to={sweetSpot.grindMax} /></b></>}, בזמן ממוצע של{' '}
             <b>{sweetSpot.timeAvg} שניות</b>, מתוקן לעצירה ב-{refStop} גרם.
           </p>
         </div>
@@ -277,7 +277,7 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
       {/* השוט הטוב ביותר */}
       {best && (
         <div className="card">
-          <h2><TrophyIcon size={20} /> השוט הטוב ביותר בפולים האלה</h2>
+          <h2>השוט הטוב ביותר בפולים האלה</h2>
           <p style={{ margin: '4px 0' }}>
             <strong>{best.shot.rating}/10</strong> · טחינה {best.shot.grindSetting} ·{' '}
             {shotWeights(best.shot)} ב-{best.shot.brewTimeSec} שניות
@@ -292,9 +292,9 @@ export function GrindAnalysisCard({ beanId, shots, bags, beans, grinders, user }
       {/* המסקנה */}
       {conclusions.length > 0 && (
         <div className="card">
-          <h2><BulbIcon size={20} /> המסקנה</h2>
+          <h2>המסקנה</h2>
           {conclusions.map((c, i) => (
-            <p key={i} className="small" style={{ margin: '6px 0' }}>{c}</p>
+            <p key={i} className="small" style={{ margin: '6px 0' }}>{isolateRanges(c)}</p>
           ))}
         </div>
       )}

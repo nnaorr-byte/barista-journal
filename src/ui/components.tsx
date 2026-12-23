@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type { CSSProperties, PointerEvent, ReactNode, Ref } from 'react';
 import type { Shot } from '../domain/types';
+import { parseNumber } from '../services/shotForm';
 import { dialInStepLine, formatDateTime } from './labels';
+import { ForwardIcon, MinusIcon, PlusIcon } from './icons';
 
 // מסלול הכיול — כיול הוא רצף, ומסך שמראה פריים אחד ממנו מסתיר את ההיגיון.
 // כל שורה: מה הוזן, ולאן המוח שלח אחריו. השורה האחרונה מודגשת.
@@ -63,23 +65,144 @@ export function VsPreviousPicker({ value, onChange, previous }: {
 }) {
   if (!previous) return null;
   return (
-    <div className="vs-prev">
-      <span className="vs-prev-label">
+    <div style={{ marginTop: 18 }}>
+      <p className="muted" style={{ margin: '0 0 8px' }}>
         לעומת השוט הקודם ({formatDateTime(previous.createdAt)}, טחינה {previous.grindSetting})
-      </span>
-      <div className="chips" role="group" aria-label="השוואה לשוט הקודם">
-        {VS_OPTIONS.map((o) => (
-          <button
-            key={o.value}
-            type="button"
-            className={`chip ${value === o.value ? 'selected' : ''}`}
-            aria-pressed={value === o.value}
-            // לחיצה חוזרת מבטלת — השדה אופציונלי ואי אפשר להיתקע עם בחירה
-            onClick={() => onChange(value === o.value ? null : o.value)}
-          >
-            {o.label}
+      </p>
+      {/* לחיצה חוזרת מבטלת — השדה אופציונלי ואי אפשר להיתקע עם בחירה */}
+      <Segmented
+        label="השוואה לשוט הקודם" options={VS_OPTIONS} value={value}
+        onChange={(v) => onChange(value === v ? null : v)}
+      />
+    </div>
+  );
+}
+
+// כותרת המסך הגדולה. ביצת פסחא: 5 הקשות רצופות מגבירות את גשם הפולים לרגע
+export function LargeTitle({ children, ref }: { children: ReactNode; ref?: Ref<HTMLHeadingElement> }) {
+  const taps = useRef({ n: 0, t: 0 });
+  const onTap = () => {
+    const now = Date.now();
+    const c = taps.current;
+    c.n = now - c.t > 800 ? 1 : c.n + 1;
+    c.t = now;
+    if (c.n >= 5) {
+      c.n = 0;
+      window.dispatchEvent(new Event('beans-burst'));
+    }
+  };
+  return <h1 ref={ref} tabIndex={-1} className="large-title" onClick={onTap}>{children}</h1>;
+}
+
+// טווח מספרים. נקרא משמאל לימין גם בתוך משפט עברי
+export function Range({ from, to, suffix = '' }: { from: ReactNode; to: ReactNode; suffix?: string }) {
+  return <bdi dir="ltr">{from}–{to}{suffix}</bdi>;
+}
+
+// המרשם: מנה, עצירה וכוס. count = המספרים נספרים בכניסה (מסך הבית בלבד;
+// ליד טיימר או בתוך גיליון הם צריכים להיות נכונים מהרגע הראשון)
+export function RecipeRow({ dose, stop, cup, count = false }: {
+  dose: number; stop: number | null; cup: number; count?: boolean;
+}) {
+  const show = (v: number) => (count ? <CountUp value={v} /> : v);
+  const sep = <span className="recipe-sep" aria-hidden="true"><ForwardIcon size={16} /></span>;
+  return (
+    <div className="recipe-row">
+      <div className="recipe-num">
+        <span className="recipe-label">מנה</span>
+        <span className="recipe-value">{show(dose)}</span>
+      </div>
+      {stop !== null && (
+        <>
+          {sep}
+          <div className="recipe-num stop">
+            <span className="recipe-label">עצירה</span>
+            <span className="recipe-value">{show(stop)}</span>
+          </div>
+        </>
+      )}
+      {sep}
+      <div className="recipe-num">
+        <span className="recipe-label">בכוס, גרם</span>
+        <span className="recipe-value">{show(cup)}</span>
+      </div>
+    </div>
+  );
+}
+
+// בורר מקטעים: תשובה אחת מתוך מעט אפשרויות קצרות. null = עוד לא נבחר
+export function Segmented<T extends string>({ options, value, onChange, label }: {
+  options: { value: T; label: string }[];
+  value: T | null;
+  onChange: (value: T) => void;
+  label: string;
+}) {
+  const i = options.findIndex((o) => o.value === value);
+  return (
+    <div
+      className="seg" role="group" aria-label={label}
+      style={{ '--n': options.length, '--i': Math.max(0, i) } as CSSProperties}
+    >
+      <i className={i < 0 ? 'off' : undefined} aria-hidden="true" />
+      {options.map((o) => (
+        <button key={o.value} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// מתג אייפון
+export function Switch({ checked, onChange, children }: {
+  checked: boolean; onChange: (v: boolean) => void; children: ReactNode;
+}) {
+  return (
+    <label className="flag-toggle">
+      <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>{children}</span>
+    </label>
+  );
+}
+
+// שורת מספר: תווית, ושדה הקלדה עם − ו-+ כשנתון step. שדה ריק נשאר ריק:
+// הכפתורים לא ממציאים ערך שלא נמדד, ולכן הם נעולים עד שמקלידים מספר.
+export function NumberRow({ label, sub, value, onChange, step, placeholder, disabled = false }: {
+  label: string;
+  sub?: string;
+  value: string;
+  onChange: (v: string) => void;
+  step?: number;
+  placeholder?: string;
+  disabled?: boolean;
+}) {
+  const id = useId();
+  const n = parseNumber(value);
+  const nudge = (d: number) => {
+    if (n !== null) onChange(String(Math.max(0, Math.round((n + d) * 10) / 10)));
+  };
+  return (
+    <div className="form-row">
+      <label className="form-label" htmlFor={id}>
+        {label}
+        {sub && <small>{sub}</small>}
+      </label>
+      <div className={`stepper ${step ? '' : 'plain'}`}>
+        {step && (
+          <button type="button" aria-label={`פחות ${label}`} disabled={n === null} onClick={() => nudge(-step)}>
+            <MinusIcon size={20} />
           </button>
-        ))}
+        )}
+        <input
+          id={id} type="number" step="any" inputMode="decimal"
+          disabled={disabled} placeholder={placeholder}
+          value={value} onChange={(e) => onChange(e.target.value)}
+        />
+        {step && (
+          <button type="button" aria-label={`יותר ${label}`} disabled={n === null} onClick={() => nudge(step)}>
+            <PlusIcon size={20} />
+          </button>
+        )}
       </div>
     </div>
   );
@@ -88,8 +211,8 @@ export function VsPreviousPicker({ value, onChange, previous }: {
 export function StatTile({ value, label }: { value: ReactNode; label: string }) {
   return (
     <div className="stat-tile">
-      <div className="value">{value}</div>
       <div className="label">{label}</div>
+      <div className="value">{value}</div>
     </div>
   );
 }
@@ -97,15 +220,23 @@ export function StatTile({ value, label }: { value: ReactNode; label: string }) 
 export function Chips<T extends string>({
   options, selected, onToggle, multi = true, groupLabel,
 }: {
-  options: { value: T; label: string; emoji?: string }[];
+  options: { value: T; label: string }[];
   selected: T[];
   onToggle: (value: T) => void;
   multi?: boolean;
   // תווית הקבוצה לקורא מסך — למשל "טעם" במקום "בחירה מרובה" הגנרי
   groupLabel?: string;
 }) {
+  if (!multi) {
+    return (
+      <Segmented
+        label={groupLabel ?? 'בחירה יחידה'} options={options}
+        value={selected[0] ?? null} onChange={onToggle}
+      />
+    );
+  }
   return (
-    <div className="chips" role="group" aria-label={groupLabel ?? (multi ? 'בחירה מרובה' : 'בחירה יחידה')}>
+    <div className="chips" role="group" aria-label={groupLabel ?? 'בחירה מרובה'}>
       {options.map((o) => (
         <button
           key={o.value}
@@ -114,53 +245,58 @@ export function Chips<T extends string>({
           aria-pressed={selected.includes(o.value)}
           onClick={() => onToggle(o.value)}
         >
-          {/* האימוג'י דקורטיבי — מוסתר מקורא-מסך כדי שיוקרא רק שם התו */}
-          {o.emoji && <span aria-hidden="true">{o.emoji} </span>}{o.label}
+          {o.label}
         </button>
       ))}
     </div>
   );
 }
 
+// דירוג 1–10 בפס אחד: הקשה או גרירה, והמספר מתחלף תוך כדי. 0 = עוד לא דורג.
+// גלילה אנכית שמתחילה על הפס מבטלת את המגע, ואז חוזרים לדירוג הקודם.
 export function RatingPicker({ value, onChange }: { value: number; onChange: (n: number) => void }) {
-  const rowRef = useRef<HTMLDivElement>(null);
-  // ניווט חצים כמו radio אמיתי: המיקוד נודד עם הבחירה (roving tabindex).
-  // בפריסה RTL — חץ שמאלה מתקדם (ערך גבוה יותר), חץ ימינה חוזר.
-  const move = (delta: number) => {
-    const next = Math.min(10, Math.max(1, (value || 1) + delta));
-    onChange(next);
-    setTimeout(() => {
-      rowRef.current?.querySelector<HTMLButtonElement>(`button[data-n="${next}"]`)?.focus();
-    }, 0);
+  const before = useRef<number | null>(null);
+  const set = (n: number) => {
+    const next = Math.min(10, Math.max(1, n));
+    if (next !== value) onChange(next);
+  };
+  const follow = (e: PointerEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    set(Math.ceil(((box.right - e.clientX) / box.width) * 10));
   };
   return (
     <div
-      ref={rowRef}
-      className="rating-row"
-      role="radiogroup"
+      className={`rate ${value <= 4 ? 'low' : value <= 6 ? 'mid' : ''}`}
+      role="slider"
+      tabIndex={0}
       aria-label="דירוג אישי מ-1 עד 10"
+      aria-valuemin={1}
+      aria-valuemax={10}
+      aria-valuenow={value || undefined}
+      aria-valuetext={value ? `${value} מתוך 10` : 'עוד לא דורג'}
+      onPointerDown={(e) => {
+        before.current = value;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        follow(e);
+      }}
+      onPointerMove={(e) => { if (before.current !== null) follow(e); }}
+      onPointerUp={() => { before.current = null; }}
+      onPointerCancel={() => {
+        if (before.current !== null) onChange(before.current);
+        before.current = null;
+      }}
       onKeyDown={(e) => {
-        if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); move(1); }
-        else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+        // בפריסה RTL חץ שמאלה מתקדם
+        const d = { ArrowLeft: 1, ArrowUp: 1, ArrowRight: -1, ArrowDown: -1 }[e.key];
+        if (d) { e.preventDefault(); set((value || 0) + d); }
       }}
     >
-      {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
-        <button
-          key={n}
-          type="button"
-          role="radio"
-          data-n={n}
-          aria-checked={value === n}
-          aria-label={`${n} מתוך 10`}
-          tabIndex={value === n || (value === 0 && n === 1) ? 0 : -1}
-          // גוון הבחירה לפי הערך: דירוג גבוה חוגג (זוהר ענבר), נמוך/בינוני
-          // נשאר רגוע — כדי שרגע הדירוג הנמוך לא יורגש כחגיגה
-          className={value === n ? `selected ${n <= 4 ? 'rate-low' : n <= 6 ? 'rate-mid' : 'rate-high'}` : ''}
-          onClick={() => onChange(n)}
-        >
-          {n}
-        </button>
-      ))}
+      <i style={{ transform: `translateX(${100 - value * 10}%)` }} aria-hidden="true" />
+      <span aria-hidden="true">
+        {Array.from({ length: 10 }, (_, i) => (
+          <em key={i} className={i < value ? 'in' : undefined}>{i + 1}</em>
+        ))}
+      </span>
     </div>
   );
 }
@@ -178,7 +314,7 @@ export function EmptyState({ icon, text, hint }: { icon: ReactNode; text: string
   return (
     <div className="empty-state">
       <div className="big" aria-hidden="true">{icon}</div>
-      <div>{text}</div>
+      <div><b>{text}</b></div>
       {hint && <div className="small" style={{ marginTop: 6 }}>{hint}</div>}
     </div>
   );
@@ -373,6 +509,23 @@ export function useRevealOnView<T extends HTMLElement>({ repeat = false } = {}) 
   return { ref, revealed };
 }
 
+// מסילת הטריות. רכיב נפרד ולא JSX בתוך ה-IIFE, כי הוא מריץ hook — וגם
+// כי החשיפה שלו היא שלו: החלון גדל מתחילתו, ואז הסמן נוסע מיום 0 עד היום.
+export function FreshTrack({ windowStart, windowWidth, todayAt }: {
+  windowStart: string;
+  windowWidth: string;
+  todayAt: string;
+}) {
+  const { ref, revealed } = useRevealOnView<HTMLDivElement>();
+  return (
+    <div className="fresh-track" ref={ref}>
+      <div className="fresh-window" style={{ insetInlineStart: windowStart, width: windowWidth }} />
+      {/* לפני החשיפה הסמן יושב על יום 0; ה-transition עושה את הנסיעה */}
+      <div className="fresh-today" style={{ insetInlineStart: revealed ? todayAt : '0%' }} />
+    </div>
+  );
+}
+
 // ---- שלד טעינה ----
 // useLiveQuery מחזיר undefined בפריים הראשון. בלי שלד המסך ריק ואז קופץ
 // לתוכן מלא — בטלפון עם DB אמיתי זה הבהוב. השלד שומר את הצורה של מה שבא.
@@ -444,7 +597,7 @@ export function ConfirmButton({
   return (
     <button
       type="button"
-      className={className}
+      className={`${className}${armed ? ' armed' : ''}`}
       aria-live="polite"
       onClick={() => {
         if (armed) { setArmed(false); onConfirm(); } else { setArmed(true); }

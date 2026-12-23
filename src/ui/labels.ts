@@ -42,7 +42,7 @@ export const QUALITY_LABELS: Record<QualityLevel, string> = {
 
 export const TEMP_LABELS: Record<MachineTempSetting, string> = {
   low: 'נמוכה',
-  medium: 'בינונית (Medium)',
+  medium: 'בינונית',
   high: 'גבוהה',
 };
 
@@ -56,6 +56,21 @@ export const ROAST_LEVELS: { value: RoastLevel; label: string }[] = [
 
 export function roastLabel(level: RoastLevel): string {
   return ROAST_LEVELS.find((r) => r.value === level)?.label ?? level;
+}
+
+// טווח מספרים בטקסט עברי. בלי בידוד הדפדפן מציג 27–32 כ-32–27
+export function rangeText(from: number | string, to: number | string): string {
+  return `\u2066${from}–${to}\u2069`;
+}
+
+// שם באנגלית בתוך רצף עברי. בלי הבידוד שני שמות סמוכים מתהפכים יחד עם המפריד
+export function isolateText(text: string): string {
+  return `\u2068${text}\u2069`;
+}
+
+// אותו תיקון למשפט מוכן שהמנוע כתב, כולל המלצות שכבר נשמרו
+export function isolateRanges(text: string): string {
+  return text.replace(/\d+(?:[.:]\d+)*–\d+(?:[.:]\d+)*/g, '\u2066$&\u2069');
 }
 
 export function shotsText(n: number): string {
@@ -91,6 +106,11 @@ export function recommendationConfidence(r: Pick<ShotRecommendation, 'confidence
 export function formatDate(iso: string | null): string {
   if (!iso) return '—';
   return new Date(iso).toLocaleDateString('he-IL');
+}
+
+// 2026-12 → דצמבר 2026
+export function monthLabel(month: string): string {
+  return new Date(`${month}-15T12:00:00`).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' });
 }
 
 export function formatDateTime(iso: string): string {

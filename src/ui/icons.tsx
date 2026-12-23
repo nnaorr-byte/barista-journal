@@ -81,13 +81,13 @@ export function ChartIcon({ size = 24, strokeWidth = 1.7 }: IconProps) {
   );
 }
 
-export function SettingsIcon({ size = 24, strokeWidth = 1.7 }: IconProps) {
+export function SettingsIcon({ size = 24, strokeWidth = 1.8 }: IconProps) {
   return (
     <svg {...svgProps(size)} strokeWidth={strokeWidth}>
-      <path d="M4.5 7.5 H19.5" />
-      <circle cx="9.5" cy="7.5" r="2.1" fill="var(--bg-elevated)" />
-      <path d="M4.5 16.5 H19.5" />
-      <circle cx="15" cy="16.5" r="2.1" fill="var(--bg-elevated)" />
+      <path d="M4 7.5 H7.4 M11.6 7.5 H20" />
+      <circle cx="9.5" cy="7.5" r="2.1" />
+      <path d="M4 16.5 H12.9 M17.1 16.5 H20" />
+      <circle cx="15" cy="16.5" r="2.1" />
     </svg>
   );
 }
@@ -422,6 +422,39 @@ export function ChevronDownIcon({ size = 24, strokeWidth = 1.7 }: IconProps) {
   return (
     <svg {...svgProps(size)} strokeWidth={strokeWidth}>
       <path d="M6 9.5 L12 15.5 L18 9.5" />
+    </svg>
+  );
+}
+
+export function CloseIcon({ size = 24, strokeWidth = 2 }: IconProps) {
+  return (
+    <svg {...svgProps(size)} strokeWidth={strokeWidth}>
+      <path d="M6 6 L18 18 M18 6 L6 18" />
+    </svg>
+  );
+}
+
+export function MinusIcon({ size = 24, strokeWidth = 1.9 }: IconProps) {
+  return (
+    <svg {...svgProps(size)} strokeWidth={strokeWidth}>
+      <path d="M5 12 H19" />
+    </svg>
+  );
+}
+
+// כיווני RTL: קדימה מצביע שמאלה, חזרה מצביעה ימינה
+export function ForwardIcon({ size = 24, strokeWidth = 1.9 }: IconProps) {
+  return (
+    <svg {...svgProps(size)} strokeWidth={strokeWidth}>
+      <path d="M14.5 6 L8.5 12 L14.5 18" />
+    </svg>
+  );
+}
+
+export function BackIcon({ size = 24, strokeWidth = 2 }: IconProps) {
+  return (
+    <svg {...svgProps(size)} strokeWidth={strokeWidth}>
+      <path d="M9.5 5.5 L16 12 L9.5 18.5" />
     </svg>
   );
 }

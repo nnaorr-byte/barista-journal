@@ -1,17 +1,17 @@
 import { useState } from 'react';
 import { bagRepo, beanRepo } from '../db/repositories';
 import type { AiAdvice, Bag, Bean } from '../domain/types';
-import { confidenceText, isolateRanges } from './labels';
+import { confidenceText } from './labels';
 
 // שורות "על מה זה מבוסס": המדידות, הערכים שנגזרו מהן ורמת הביטחון עם הסיבה
 export function AdviceBasis({ advice }: { advice: AiAdvice }) {
   return (
     <div className="muted small">
       {(advice.basis ?? []).map((line) => (
-        <p key={line} style={{ margin: '3px 0' }}>{isolateRanges(line)}</p>
+        <p key={line} style={{ margin: '3px 0' }}>{line}</p>
       ))}
       <p style={{ margin: '3px 0' }}>
-        <b>{confidenceText(advice)}.</b> {isolateRanges(advice.confidenceReasons.join(' '))}
+        <b>{confidenceText(advice)}.</b> {advice.confidenceReasons.join(' ')}
       </p>
     </div>
   );
@@ -54,7 +54,7 @@ export function StopOffer({ offer, bean, bag, fixedStop, onAnswer }: {
   return (
     <>
       <div className="btn-row">
-        <button className="btn secondary" style={{ flex: 1 }} disabled={busy} onClick={() => answer(true)}>
+        <button className="btn" style={{ flex: 1 }} disabled={busy} onClick={() => answer(true)}>
           עצור ב-{offer.to} גרם
         </button>
         <button className="btn secondary" disabled={busy} onClick={() => answer(false)}>

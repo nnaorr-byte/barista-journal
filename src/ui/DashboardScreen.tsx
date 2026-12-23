@@ -8,8 +8,8 @@ import { analyzable } from '../services/shotFilter';
 import { shotRatio, type RoastLevel, type Shot } from '../domain/types';
 import { BarChart, type Point } from './charts';
 import { CountUp, StatTile, EmptyState, ScreenSkeleton } from './components';
-import { TASTE_LABELS, formatDateTime, monthLabel, ratingClass, roastLabel, shotWeights, untimedText } from './labels';
-import { ChartIcon, TrendDownIcon, TrendIcon } from './icons';
+import { TASTE_LABELS, formatDateTime, ratingClass, roastLabel, shotWeights, untimedText } from './labels';
+import { BeanIcon, CalendarIcon, ChartIcon, FlameIcon, GearIcon, TasteIcon, TrendDownIcon, TrendIcon, TrophyIcon } from './icons';
 
 // "מבט על" — נטמע כקטגוריה בתוך מסך הניתוח (AnalyticsScreen);
 // גרפי המגמה לאורך זמן חיים בקטגוריית "מגמות" שם, לא כאן.
@@ -39,7 +39,7 @@ export function DashboardScreen({ beanId = '' }: { beanId?: string }) {
         {beanId ? (
           <EmptyState icon={<ChartIcon size={40} />} text="אין עדיין שוטים בפולים האלה" hint="בחר פולים אחרים במסנן, או תעד שוט ראשון מהשקית הזו." />
         ) : (
-          <EmptyState icon={<ChartIcon size={40} />} text="הנתונים יתעוררו אחרי השוטים הראשונים" hint="כל שוט שתתעד יוסיף נתונים לגרפים ולתובנות." />
+          <EmptyState icon={<ChartIcon size={40} />} text="ה-Dashboard יתעורר לחיים אחרי השוטים הראשונים" hint="כל שוט שתתעד יוסיף נתונים לגרפים ולתובנות." />
         )}
       </div>
     );
@@ -80,7 +80,7 @@ export function DashboardScreen({ beanId = '' }: { beanId?: string }) {
   return (
     <div>
       <div className="card">
-        <h2>מבט על{scopeName ? ` — ${scopeName}` : ''}</h2>
+        <h2><ChartIcon size={20} /> מבט על{scopeName ? ` — ${scopeName}` : ''}</h2>
         <div className="stat-grid">
           <StatTile value={<CountUp value={shots.length} />} label="שוטים ביומן" />
           <StatTile value={insights.shotCount ? <CountUp value={insights.avgRating} decimals={1} /> : '—'} label="דירוג ממוצע" />
@@ -107,7 +107,7 @@ export function DashboardScreen({ beanId = '' }: { beanId?: string }) {
 
       {!beanId && beanComparison.length > 0 && (
         <div className="card">
-          <h2>השוואת פולים (דירוג ממוצע)</h2>
+          <h2><BeanIcon size={20} /> השוואת פולים (דירוג ממוצע)</h2>
           <BarChart
             points={beanComparison.map((b) => ({
               label: `${b.bean.name} (${b.shots})`,
@@ -120,24 +120,24 @@ export function DashboardScreen({ beanId = '' }: { beanId?: string }) {
 
       {roastPoints.length > 1 && (
         <div className="card">
-          <h2>השוואת קליות (דירוג ממוצע)</h2>
+          <h2><FlameIcon size={20} /> השוואת קליות (דירוג ממוצע)</h2>
           <BarChart points={roastPoints} maxValue={10} />
         </div>
       )}
 
       {grinderPoints.length > 1 && (
         <div className="card">
-          <h2>פילוח לפי מטחנה (דירוג ממוצע)</h2>
+          <h2><GearIcon size={20} /> פילוח לפי מטחנה (דירוג ממוצע)</h2>
           <BarChart points={grinderPoints} maxValue={10} />
         </div>
       )}
 
       {monthly.length > 1 && (
         <div className="card">
-          <h2>פילוח חודשי (שוטים)</h2>
+          <h2><CalendarIcon size={20} /> פילוח חודשי (שוטים)</h2>
           <BarChart
             points={monthly.slice(-12).map((m) => ({
-              label: m.avgRating === null ? monthLabel(m.month) : `${monthLabel(m.month)} (ממוצע ${m.avgRating.toFixed(1)})`,
+              label: m.avgRating === null ? m.month : `${m.month} (ממוצע ${m.avgRating.toFixed(1)})`,
               value: m.shots,
             }))}
           />
@@ -146,7 +146,7 @@ export function DashboardScreen({ beanId = '' }: { beanId?: string }) {
 
       {insights.tasteProfile.length > 0 && (
         <div className="card">
-          <h2>פרופיל הטעם שלי</h2>
+          <h2><TasteIcon size={20} /> פרופיל הטעם שלי</h2>
           <p className="muted small">אילו טעמים מופיעים בשוטים שלך, ומה הדירוג הממוצע כשהם מופיעים:</p>
           {insights.tasteProfile.length > 0 && (
             <table className="data">
@@ -168,13 +168,13 @@ export function DashboardScreen({ beanId = '' }: { beanId?: string }) {
       )}
 
       <div className="card">
-        <h2>השוטים הטובים ביותר</h2>
+        <h2><TrophyIcon size={20} /> Top 10 שוטים</h2>
         {best10.map((s) => <ShotRow key={s.id} shot={s} beanName={beanMap.get(s.beanId)?.name} />)}
       </div>
 
       {worst5.length > 0 && (
         <div className="card">
-          <h2>השוטים הפחות מוצלחים</h2>
+          <h2><TrendDownIcon size={20} /> השוטים הפחות מוצלחים</h2>
           <p className="muted small">כדאי להציץ מה השתבש — לרוב יש דפוס חוזר.</p>
           {worst5.map((s) => <ShotRow key={s.id} shot={s} beanName={beanMap.get(s.beanId)?.name} />)}
         </div>

@@ -6,7 +6,7 @@ import {
 } from '../services/coffee/target';
 import { parseNumber } from '../services/shotForm';
 import { Field } from './components';
-import { SaveIcon } from './icons';
+import { SaveIcon, TargetIcon } from './icons';
 
 // העצירה והטווח שלפיהם נשפט כל שוט
 export function TargetSettings({ user }: { user: UserProfile }) {
@@ -28,7 +28,7 @@ export function TargetSettings({ user }: { user: UserProfile }) {
   };
   return (
     <div className="card">
-      <h2>העצירה והזמן שלי</h2>
+      <h2><TargetIcon size={20} /> העצירה והזמן שלי</h2>
       <div className="field-row thirds">
         <Field label="עצירה (גרם)">
           <input type="number" step="0.5" inputMode="decimal" value={stop} onChange={edit(setStop)} />
@@ -46,7 +46,7 @@ export function TargetSettings({ user }: { user: UserProfile }) {
       {error && <p className="small" role="alert" style={{ color: 'var(--bad)' }}>{error}</p>}
       {saved && <p className="small" role="status" style={{ color: 'var(--good)' }}>נשמר.</p>}
       <button
-        className="btn block secondary" disabled={error !== null}
+        className="btn small" disabled={error !== null}
         onClick={async () => {
           const [preferredStopGrams, preferredTimeMinSec, preferredTimeMaxSec] = values as readonly [number, number, number];
           await userRepo.update({ ...user, preferredStopGrams, preferredTimeMinSec, preferredTimeMaxSec });

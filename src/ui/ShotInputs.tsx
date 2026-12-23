@@ -1,13 +1,13 @@
 import type { FlowSeen, Shot, Strength } from '../domain/types';
 import type { ShotCheck } from '../services/shotForm';
-import { Chips, NumberRow, Switch } from './components';
+import { Chips, Field } from './components';
 import { FLOW_LABELS, STRENGTH_LABELS } from './labels';
 import { WarnIcon } from './icons';
 
 const STRENGTHS = (Object.entries(STRENGTH_LABELS) as [Strength, string][]).map(([value, label]) => ({ value, label }));
 const FLOWS = (Object.entries(FLOW_LABELS) as [FlowSeen, string][]).map(([value, label]) => ({ value, label }));
 
-// שלושת המשקלים, כשורות בתוך .form-list. הערכים של השוט הקודם מופיעים כרמז אפור בלבד, אף פעם לא כהזנה
+// שלושת המשקלים. הערכים של השוט הקודם מופיעים כרמז אפור בלבד, אף פעם לא כהזנה
 export function WeightFields(p: {
   dose: string; onDose: (v: string) => void;
   stop: string; onStop: (v: string) => void;
@@ -18,17 +18,29 @@ export function WeightFields(p: {
   const hint = (v: number | null | undefined) => (v ? `קודם ${v}` : '');
   return (
     <>
-      <NumberRow label="גרם נכנס" value={p.dose} onChange={p.onDose} step={0.1} />
-      <NumberRow
-        label="משקל בעצירה" sub="ברגע שעצרת" disabled={p.stopNotMeasured}
-        placeholder={p.stopNotMeasured ? 'לא נמדד' : hint(p.previous?.yieldStopGrams)}
-        value={p.stopNotMeasured ? '' : p.stop} onChange={p.onStop}
-      />
-      <Switch checked={p.stopNotMeasured} onChange={p.onStopNotMeasured}>לא מדדתי בעצירה</Switch>
-      <NumberRow
-        label="משקל סופי" sub="אחרי הטפטוף" placeholder={hint(p.previous?.yieldGrams)}
-        value={p.final} onChange={p.onFinal}
-      />
+      <div className="field-row thirds">
+        <Field label="גרם נכנס">
+          <input type="number" step="0.1" inputMode="decimal" value={p.dose} onChange={(e) => p.onDose(e.target.value)} />
+        </Field>
+        <Field label="משקל בעצירה">
+          <input
+            type="number" step="0.1" inputMode="decimal"
+            disabled={p.stopNotMeasured}
+            placeholder={p.stopNotMeasured ? 'לא נמדד' : hint(p.previous?.yieldStopGrams)}
+            value={p.stopNotMeasured ? '' : p.stop} onChange={(e) => p.onStop(e.target.value)}
+          />
+        </Field>
+        <Field label="סופי אחרי טפטוף">
+          <input
+            type="number" step="0.1" inputMode="decimal" placeholder={hint(p.previous?.yieldGrams)}
+            value={p.final} onChange={(e) => p.onFinal(e.target.value)}
+          />
+        </Field>
+      </div>
+      <label className="flag-toggle">
+        <input type="checkbox" checked={p.stopNotMeasured} onChange={(e) => p.onStopNotMeasured(e.target.checked)} />
+        <span>לא מדדתי את המשקל בעצירה</span>
+      </label>
     </>
   );
 }

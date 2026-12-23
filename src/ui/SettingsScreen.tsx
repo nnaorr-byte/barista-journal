@@ -8,16 +8,12 @@ import { MAINTENANCE_RULES, computeMaintenanceStatus } from '../services/mainten
 import { exportBackup, exportCsv, exportExcel, getLastBackupAt, restoreBackup, shareBackup } from '../services/importExport';
 import { createSnapshot, formatSize, listSnapshots, restoreSnapshot } from '../services/snapshots';
 import { dialJumps } from '../services/coffee/grinderResponse';
-import { ConfirmButton, Field, Range, ScreenSkeleton, Switch } from './components';
-import { Sheet } from './Sheet';
+import { ConfirmButton, Field } from './components';
 import { TargetSettings } from './TargetSettings';
-import { formatDate, formatDateTime, shotsText } from './labels';
-import { ChartIcon, CheckIcon, ClipboardIcon, ForwardIcon, PlusIcon, SaveIcon, TrashIcon, UndoIcon } from './icons';
+import { formatDate, formatDateTime } from './labels';
+import { ChartIcon, CheckIcon, ClipboardIcon, EditIcon, PackageIcon, PlusIcon, SaveIcon, SoapIcon, TimerIcon, ToolsIcon, TrashIcon, UserIcon, WarnIcon } from './icons';
 
-export function SettingsScreen({ theme, onTheme }: {
-  theme: 'dark' | 'light';
-  onTheme: (theme: 'dark' | 'light') => void;
-}) {
+export function SettingsScreen() {
   const data = useLiveQuery(async () => {
     const [user, machines, grinders, events, shots, beans, snapshots] = await Promise.all([
       db.users.toArray().then((u) => u[0]),
@@ -41,34 +37,30 @@ export function SettingsScreen({ theme, onTheme }: {
   // שחזור פותח את הטופס מחדש: "נשמר" נאמר על הנתונים שהוחלפו
   const [restores, setRestores] = useState(0);
 
-  if (!data?.user) return <ScreenSkeleton cards={3} tiles={0} />;
+  if (!data?.user) return null;
   const { user, machines, grinders, events, shots, beans, snapshots } = data;
   const maintenance = computeMaintenanceStatus(events);
 
   return (
     <div>
-      <div className="card form-list">
-        <Switch checked={theme === 'dark'} onChange={(dark) => onTheme(dark ? 'dark' : 'light')}>מראה כהה</Switch>
-      </div>
-
       {/* פרופיל. שחזור פותח אותו מחדש, אחרת יציאה משדה כותבת את הערך הישן.
           המפתח של כל שדה: הנתונים החיים מתעדכנים רגע אחרי השחזור */}
       <div key={`profile-${restores}`} className="card">
-        <h2>המנה שלי, גרם</h2>
+        <h2><UserIcon size={20} /> הפרופיל שלי</h2>
         <div className="field-row thirds">
-          <Field label="רגילה">
+          <Field label="מנה ברירת מחדל (גרם)">
             <input
               key={user.defaultDoseGrams} type="number" step="0.1" defaultValue={user.defaultDoseGrams}
               onBlur={(e) => userRepo.update({ ...user, defaultDoseGrams: parseFloat(e.target.value) || 16 })}
             />
           </Field>
-          <Field label="מינימום">
+          <Field label="טווח מינימום">
             <input
               key={user.doseRangeMin} type="number" step="0.1" defaultValue={user.doseRangeMin}
               onBlur={(e) => userRepo.update({ ...user, doseRangeMin: parseFloat(e.target.value) || 15.8 })}
             />
           </Field>
-          <Field label="מקסימום">
+          <Field label="טווח מקסימום">
             <input
               key={user.doseRangeMax} type="number" step="0.1" defaultValue={user.doseRangeMax}
               onBlur={(e) => userRepo.update({ ...user, doseRangeMax: parseFloat(e.target.value) || 16.5 })}
@@ -85,7 +77,7 @@ export function SettingsScreen({ theme, onTheme }: {
 
       {/* תחזוקה */}
       <div className="card">
-        <h2>תיעוד תחזוקה</h2>
+        <h2><SoapIcon size={20} /> תיעוד תחזוקה</h2>
         {maintenance.map((m) => (
           <div key={m.rule.kind} className="shot-item" style={{ cursor: 'default' }}>
             <div style={{ flex: 1 }}>
@@ -98,7 +90,7 @@ export function SettingsScreen({ theme, onTheme }: {
               </div>
             </div>
             <button
-              className="btn small secondary"
+              className="btn small"
               onClick={() => {
                 const rule = MAINTENANCE_RULES.find((r) => r.kind === m.rule.kind)!;
                 const machine = machines[0];
@@ -120,7 +112,7 @@ export function SettingsScreen({ theme, onTheme }: {
 
       {/* ייצוא וגיבוי */}
       <div className="card">
-        <h2>ייצוא וגיבוי</h2>
+        <h2><PackageIcon size={20} /> ייצוא וגיבוי</h2>
         <button
           className="btn block"
           onClick={async () => {
@@ -136,31 +128,28 @@ export function SettingsScreen({ theme, onTheme }: {
             ? `גיבוי אחרון: ${formatDate(getLastBackupAt())}`
             : 'עוד לא בוצע גיבוי במכשיר הזה.'}
         </p>
-        <button className="btn secondary block" onClick={async () => { await exportBackup(); setMessage('קובץ הגיבוי ירד למכשיר!'); }}>
-          <SaveIcon size={17} /> הורד גיבוי מלא (JSON)
-        </button>
-        <div className="btn-row even">
+        <div className="btn-row">
           <button className="btn secondary" onClick={() => exportCsv(shots, beans)}>
-            <ClipboardIcon size={17} /> CSV
+            <ClipboardIcon size={17} /> ייצוא CSV
           </button>
           <button className="btn secondary" onClick={() => exportExcel(shots, beans)}>
-            <ChartIcon size={17} /> Excel
+            <ChartIcon size={17} /> ייצוא Excel
+          </button>
+          <button className="btn secondary" onClick={async () => { await exportBackup(); setMessage('קובץ הגיבוי ירד למכשיר!'); }}>
+            <SaveIcon size={17} /> גיבוי מלא (JSON)
           </button>
         </div>
         <hr className="sep" />
         <h3 style={{ marginTop: 0 }}>שחזור מגיבוי</h3>
         <p className="muted small">שחזור מחליף את כל הנתונים הקיימים בנתוני הגיבוי.</p>
         <input
-          ref={fileRef} type="file" accept=".json,application/json" hidden aria-label="קובץ גיבוי"
+          ref={fileRef} type="file" accept=".json,application/json"
           onChange={(e) => {
             const file = e.target.files?.[0];
             if (file) setPendingRestore(file);
             e.target.value = '';
           }}
         />
-        <button className="btn secondary block" onClick={() => fileRef.current?.click()}>
-          <UndoIcon size={18} /> בחר קובץ גיבוי
-        </button>
         {pendingRestore && (
           <div className="one-var-banner" role="alertdialog" aria-label="אישור שחזור מגיבוי">
             שחזור מ־"{pendingRestore.name}" ימחק את הנתונים הנוכחיים ויחליף אותם בגיבוי.
@@ -187,7 +176,7 @@ export function SettingsScreen({ theme, onTheme }: {
 
       {/* תמונות מצב אוטומטיות */}
       <div className="card">
-        <h2>תמונות מצב אוטומטיות</h2>
+        <h2><TimerIcon size={20} /> תמונות מצב אוטומטיות</h2>
         <p className="muted small" style={{ marginTop: 0 }}>
           האפליקציה שומרת לעצמה עותק מלא כל 3 ימים, ומחזיקה את חמשת האחרונים. בלי מגע.
           <br />
@@ -204,7 +193,7 @@ export function SettingsScreen({ theme, onTheme }: {
               <div style={{ flex: 1 }}>
                 <div>{formatDateTime(s.createdAt)}</div>
                 <div className="muted small">
-                  {shotsText(s.shotCount)} · {formatSize(s.sizeBytes)}
+                  {s.shotCount} שוטים · {formatSize(s.sizeBytes)}
                 </div>
               </div>
               <button className="btn small secondary" onClick={() => setPendingSnapshot(s.id)}>
@@ -240,7 +229,7 @@ export function SettingsScreen({ theme, onTheme }: {
           style={{ marginTop: 10 }}
           onClick={async () => {
             const snap = await createSnapshot();
-            setMessage(`תמונת מצב נשמרה — ${shotsText(snap.shotCount)}, ${formatSize(snap.sizeBytes)}.`);
+            setMessage(`תמונת מצב נשמרה — ${snap.shotCount} שוטים, ${formatSize(snap.sizeBytes)}.`);
           }}
         >
           <PlusIcon size={17} /> צלם עכשיו
@@ -248,8 +237,8 @@ export function SettingsScreen({ theme, onTheme }: {
       </div>
 
       {/* אזור מסוכן */}
-      <div className="card">
-        <h2>אזור מסוכן</h2>
+      <div className="card warn">
+        <h2><WarnIcon size={20} /> אזור מסוכן</h2>
         <p className="muted small">
           מחיקת כל ההיסטוריה — כל השוטים, הפולים והתיעודים. תמונת מצב תישמר אוטומטית לפני
           המחיקה, ותוכל לשחזר ממנה.
@@ -269,7 +258,9 @@ export function SettingsScreen({ theme, onTheme }: {
       <p className="muted small" style={{ textAlign: 'center' }}>
         יומן בריסטה חכם · הנתונים נשמרים מקומית במכשיר שלך בלבד
         <br />
-        גרסה {__APP_VERSION__}
+        <span style={{ fontSize: '0.72rem' }}>
+          גרסה {__APP_VERSION__}
+        </span>
       </p>
     </div>
   );
@@ -304,125 +295,98 @@ function EquipmentCard({ machines, grinders, shots, userId }: {
 
   return (
     <div className="card">
-      <h2>הציוד שלי</h2>
+      <h2><ToolsIcon size={20} /> הציוד שלי</h2>
 
       <h3 style={{ marginTop: 4 }}>מכונות אספרסו</h3>
       {machines.map((m) => (
-        <button key={m.id} type="button" className="shot-item" aria-haspopup="dialog" onClick={() => { setMsg(''); setEditingMachine(m); }}>
-          <span style={{ flex: 1 }}>
-            <b>{m.name}</b>{' '}
-            {m.isDefault && <span className="badge accent">ברירת מחדל</span>}
-            <span className="muted small" style={{ display: 'block' }}>פורטפילטרים: {m.portafilterTypes.join(', ')}</span>
-          </span>
-          <span className="chev" aria-hidden="true"><ForwardIcon size={18} /></span>
-        </button>
+        <div key={m.id} className="shot-item" style={{ cursor: 'default' }}>
+          <div style={{ flex: 1 }}>
+            <strong>{m.name}</strong>
+            {m.isDefault && <span className="badge accent" style={{ marginInlineStart: 6 }}>ברירת מחדל</span>}
+            <div className="muted small">פורטפילטרים: {m.portafilterTypes.join(', ')}</div>
+          </div>
+          <div className="btn-row" style={{ marginTop: 0 }}>
+            {!m.isDefault && (
+              <button className="btn small secondary" onClick={() => machineRepo.setDefault(m.id)}>ברירת מחדל</button>
+            )}
+            <button className="btn small secondary" aria-label={`עריכת ${m.name}`} onClick={() => setEditingMachine(m)}><EditIcon size={18} /></button>
+            {machines.length > 1 && (
+              <button className="btn small danger" aria-label={`מחיקת ${m.name}`} onClick={() => removeMachine(m)}><TrashIcon size={18} /></button>
+            )}
+          </div>
+        </div>
       ))}
-      <button className="btn small secondary" style={{ marginTop: 12 }} onClick={() => setAddingMachine(true)}><PlusIcon size={17} /> מכונה חדשה</button>
       {editingMachine && (
-        <Sheet locked title="עריכת מכונה" onClose={() => setEditingMachine(null)}>
-          {(close) => (
-            <>
-            <MachineForm
-              initial={editingMachine}
-              onSave={async (name, portafilters) => {
-                // הרשומה יכלה להשתנות או להימחק מאז שהטופס נפתח
-                const current = await db.machines.get(editingMachine.id);
-                if (current) await machineRepo.put({ ...current, name, portafilterTypes: portafilters });
-                close();
-              }}
-            />
-              {/* הפעולות על הרשומה עצמה, מתחת לשמירה של השדות */}
-              <div className="btn-row even">
-                {!editingMachine.isDefault && (
-                  <button className="btn secondary" onClick={() => { void machineRepo.setDefault(editingMachine.id); close(); }}>
-                    קבע כברירת מחדל
-                  </button>
-                )}
-                {machines.length > 1 && (
-                  <ConfirmButton
-                    label={<><TrashIcon size={17} /> מחק מכונה</>} confirmLabel="למחוק? לחץ לאישור"
-                    onConfirm={() => { void removeMachine(editingMachine); close(); }}
-                  />
-                )}
-              </div>
-            </>
-          )}
-        </Sheet>
+        <MachineForm
+          key={editingMachine.id}
+          initial={editingMachine}
+          onClose={() => setEditingMachine(null)}
+          onSave={async (name, portafilters) => {
+            // הרשומה יכלה להשתנות או להימחק מאז שהטופס נפתח
+            const current = await db.machines.get(editingMachine.id);
+            if (current) await machineRepo.put({ ...current, name, portafilterTypes: portafilters });
+            setEditingMachine(null);
+          }}
+        />
       )}
-      {addingMachine && (
-        <Sheet locked title="מכונה חדשה" onClose={() => setAddingMachine(false)}>
-          {(close) => (
-            <MachineForm
-              onSave={async (name, portafilters) => {
-                await machineRepo.create({
-                  userId, name, brand: '', model: '', defaultTemp: 'medium',
-                  portafilterTypes: portafilters, accessories: [],
-                });
-                close();
-              }}
-            />
-          )}
-        </Sheet>
+      {addingMachine ? (
+        <MachineForm
+          onClose={() => setAddingMachine(false)}
+          onSave={async (name, portafilters) => {
+            await machineRepo.create({
+              userId, name, brand: '', model: '', defaultTemp: 'medium',
+              portafilterTypes: portafilters, accessories: [],
+            });
+            setAddingMachine(false);
+          }}
+        />
+      ) : (
+        <button className="btn small secondary" onClick={() => setAddingMachine(true)}><PlusIcon size={17} /> מכונה חדשה</button>
       )}
 
       <hr className="sep" />
       <h3 style={{ marginTop: 0 }}>מטחנות</h3>
       {grinders.map((g) => (
-        <button key={g.id} type="button" className="shot-item" aria-haspopup="dialog" onClick={() => { setMsg(''); setEditingGrinder(g); }}>
-          <span style={{ flex: 1 }}>
-            <b>{g.name}</b>{' '}
-            {g.isDefault && <span className="badge accent">ברירת מחדל</span>}
-            <span className="muted small" style={{ display: 'block' }}>
-              {g.type === 'manual' ? 'ידנית' : 'חשמלית'} · סקאלה <Range from={g.scaleMin} to={g.scaleMax} />
-            </span>
-          </span>
-          <span className="chev" aria-hidden="true"><ForwardIcon size={18} /></span>
-        </button>
+        <div key={g.id} className="shot-item" style={{ cursor: 'default' }}>
+          <div style={{ flex: 1 }}>
+            {g.name} <span className="muted small">({g.type === 'manual' ? 'ידנית' : 'חשמלית'} · סקאלה {g.scaleMin}–{g.scaleMax})</span>
+            {g.isDefault && <span className="badge accent" style={{ marginInlineStart: 6 }}>ברירת מחדל</span>}
+          </div>
+          <div className="btn-row" style={{ marginTop: 0 }}>
+            {!g.isDefault && (
+              <button className="btn small secondary" onClick={() => grinderRepo.setDefault(g.id)}>ברירת מחדל</button>
+            )}
+            <button className="btn small secondary" aria-label={`עריכת ${g.name}`} onClick={() => setEditingGrinder(g)}><EditIcon size={18} /></button>
+            {grinders.length > 1 && (
+              <button className="btn small danger" aria-label={`מחיקת ${g.name}`} onClick={() => removeGrinder(g)}><TrashIcon size={18} /></button>
+            )}
+          </div>
+        </div>
       ))}
-      <button className="btn small secondary" style={{ marginTop: 12 }} onClick={() => setAddingGrinder(true)}><PlusIcon size={17} /> מטחנה חדשה</button>
       {editingGrinder && (
-        <Sheet locked title="עריכת מטחנה" onClose={() => setEditingGrinder(null)}>
-          {(close) => (
-            <>
-            <GrinderForm
-              initial={editingGrinder}
-              jumps={dialJumps(shots, editingGrinder)}
-              onSave={async (fields) => {
-                // הרשומה יכלה להשתנות או להימחק מאז שהטופס נפתח
-                const current = await db.grinders.get(editingGrinder.id);
-                if (current) await grinderRepo.put({ ...current, ...fields });
-                close();
-              }}
-            />
-              {/* הפעולות על הרשומה עצמה, מתחת לשמירה של השדות */}
-              <div className="btn-row even">
-                {!editingGrinder.isDefault && (
-                  <button className="btn secondary" onClick={() => { void grinderRepo.setDefault(editingGrinder.id); close(); }}>
-                    קבע כברירת מחדל
-                  </button>
-                )}
-                {grinders.length > 1 && (
-                  <ConfirmButton
-                    label={<><TrashIcon size={17} /> מחק מטחנה</>} confirmLabel="למחוק? לחץ לאישור"
-                    onConfirm={() => { void removeGrinder(editingGrinder); close(); }}
-                  />
-                )}
-              </div>
-            </>
-          )}
-        </Sheet>
+        <GrinderForm
+          key={editingGrinder.id}
+          initial={editingGrinder}
+          jumps={dialJumps(shots, editingGrinder)}
+          onClose={() => setEditingGrinder(null)}
+          onSave={async (fields) => {
+            // הרשומה יכלה להשתנות או להימחק מאז שהטופס נפתח
+            const current = await db.grinders.get(editingGrinder.id);
+            if (current) await grinderRepo.put({ ...current, ...fields });
+            setEditingGrinder(null);
+          }}
+        />
       )}
-      {addingGrinder && (
-        <Sheet locked title="מטחנה חדשה" onClose={() => setAddingGrinder(false)}>
-          {(close) => (
-            <GrinderForm
-              onSave={async (fields) => {
-                await grinderRepo.create({ userId, ...fields });
-                close();
-              }}
-            />
-          )}
-        </Sheet>
+      {addingGrinder ? (
+        <GrinderForm
+          onClose={() => setAddingGrinder(false)}
+          onSave={async (fields) => {
+            await grinderRepo.create({ userId, ...fields });
+            setAddingGrinder(false);
+          }}
+        />
+      ) : (
+        <button className="btn small secondary" onClick={() => setAddingGrinder(true)}><PlusIcon size={17} /> מטחנה חדשה</button>
       )}
 
       {msg && <p className="small" style={{ marginTop: 10 }}>{msg}</p>}
@@ -433,14 +397,15 @@ function EquipmentCard({ machines, grinders, shots, userId }: {
   );
 }
 
-function MachineForm({ initial, onSave }: {
+function MachineForm({ initial, onSave, onClose }: {
   initial?: Machine;
   onSave: (name: string, portafilters: string[]) => void;
+  onClose: () => void;
 }) {
   const [name, setName] = useState(initial?.name ?? '');
   const [portafilters, setPortafilters] = useState((initial?.portafilterTypes ?? ['Bottomless', 'Standard']).join(', '));
   return (
-    <div>
+    <div style={{ background: 'var(--bg-elevated)', borderRadius: 12, padding: 12, margin: '8px 0' }}>
       <Field label="שם המכונה">
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="למשל: DeLonghi EC685" />
       </Field>
@@ -448,8 +413,9 @@ function MachineForm({ initial, onSave }: {
         <input value={portafilters} onChange={(e) => setPortafilters(e.target.value)} />
       </Field>
       <div className="btn-row">
+        <button className="btn small secondary" onClick={onClose}>ביטול</button>
         <button
-          className="btn block" disabled={!name.trim()}
+          className="btn small" disabled={!name.trim()}
           onClick={() => onSave(name.trim(), portafilters.split(',').map((p) => p.trim()).filter(Boolean))}
         >
           <SaveIcon size={18} /> שמירה
@@ -459,10 +425,11 @@ function MachineForm({ initial, onSave }: {
   );
 }
 
-function GrinderForm({ initial, jumps = [], onSave }: {
+function GrinderForm({ initial, jumps = [], onSave, onClose }: {
   initial?: Grinder;
   jumps?: ReturnType<typeof dialJumps>;
   onSave: (fields: Pick<Grinder, 'name' | 'type' | 'scaleMin' | 'scaleMax' | 'scaleStep' | 'dialResetAt'>) => void;
+  onClose: () => void;
 }) {
   const [name, setName] = useState(initial?.name ?? '');
   const [type, setType] = useState<GrinderType>(initial?.type ?? 'electric');
@@ -477,7 +444,7 @@ function GrinderForm({ initial, jumps = [], onSave }: {
       ? [{ at: dialResetAt, label: formatDateTime(dialResetAt) }] : []),
   ];
   return (
-    <div>
+    <div style={{ background: 'var(--bg-elevated)', borderRadius: 12, padding: 12, margin: '8px 0' }}>
       <div className="field-row">
         <Field label="שם המטחנה">
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="למשל: Timemore C2" />
@@ -490,13 +457,13 @@ function GrinderForm({ initial, jumps = [], onSave }: {
         </Field>
       </div>
       <div className="field-row thirds">
-        <Field label="דרגה ראשונה">
+        <Field label="סקאלה — מינימום">
           <input type="number" value={scaleMin} onChange={(e) => setScaleMin(e.target.value)} />
         </Field>
-        <Field label="דרגה אחרונה">
+        <Field label="מקסימום">
           <input type="number" value={scaleMax} onChange={(e) => setScaleMax(e.target.value)} />
         </Field>
-        <Field label="קפיצה">
+        <Field label="קפיצת דרגה">
           <input type="number" step="0.1" value={scaleStep} onChange={(e) => setScaleStep(e.target.value)} />
         </Field>
       </div>
@@ -514,8 +481,9 @@ function GrinderForm({ initial, jumps = [], onSave }: {
         </>
       )}
       <div className="btn-row">
+        <button className="btn small secondary" onClick={onClose}>ביטול</button>
         <button
-          className="btn block" disabled={!name.trim()}
+          className="btn small" disabled={!name.trim()}
           onClick={() => onSave({
             name: name.trim(), type,
             scaleMin: parseFloat(scaleMin) || 0,

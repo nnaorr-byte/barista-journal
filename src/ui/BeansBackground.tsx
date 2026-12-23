@@ -125,7 +125,8 @@ export function BeansBackground() {
         ctx.save();
         ctx.translate(px, py);
         ctx.rotate(b.angle);
-        // הכרטיסים אטומים, ולכן הפולים נראים רק ברווחים שביניהם
+        // האלפא נכפל בצפיפות הכרטיס (--card-veil) כשהפול עובר מאחוריו,
+        // ולכן חיזוק כאן הוא מה שמדגיש אותם מבעד לכרטיסים בלי לדלל אותם.
         ctx.globalAlpha = (dark ? 0.19 : 0.16) * b.depth;
         // גוף הפול
         ctx.fillStyle = dark ? '#e8a960' : '#8a5a2c';

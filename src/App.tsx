@@ -1,10 +1,9 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { HomeScreen } from './ui/HomeScreen';
 import { NewShotScreen } from './ui/NewShotScreen';
 import { ShotsScreen } from './ui/ShotsScreen';
 import { BeansScreen } from './ui/BeansScreen';
 import { BeansBackground } from './ui/BeansBackground';
-import { LargeTitle } from './ui/components';
 
 // פיצול לפי מסך: בית, שוט חדש, יומן ופולים נטענים מיד (נתיב קריטי — נכנסים
 // אליהם ישר מהניווט התחתון). הנתונים, הסיכום השבועי וההגדרות נטענים בעת
@@ -16,31 +15,22 @@ const WeeklySummaryScreen = lazy(() =>
   import('./ui/WeeklySummaryScreen').then((m) => ({ default: m.WeeklySummaryScreen })));
 const SettingsScreen = lazy(() =>
   import('./ui/SettingsScreen').then((m) => ({ default: m.SettingsScreen })));
-import { BackIcon, BeanIcon, ChartIcon, CupIcon, HomeIcon, JournalIcon, SettingsIcon } from './ui/icons';
-import type { CSSProperties, ReactNode } from 'react';
+import {
+  BeanIcon, ChartIcon, CupIcon, HomeIcon, JournalIcon, MoonIcon, SettingsIcon, SunIcon,
+} from './ui/icons';
+import type { ReactNode } from 'react';
 
 export type Screen = 'home' | 'new-shot' | 'shots' | 'beans' | 'dashboard' | 'settings' | 'weekly';
 
-// ארבעת המסכים הקבועים בסרגל הצף. "שוט חדש" הוא כפתור נפרד לידו.
-const TABS: { screen: Screen; icon: ReactNode; label: string }[] = [
+// "שוט חדש" הוא הכפתור המרכזי המורם (FAB); השאר אייקוני קו משני צדדיו.
+// הגדרות — בכפתור העליון ליד מתג יום/לילה; הניתוח מוזג לעמוד הנתונים.
+const NAV: { screen: Screen; icon: ReactNode; label: string; fab?: boolean }[] = [
   { screen: 'home', icon: <HomeIcon />, label: 'בית' },
   { screen: 'shots', icon: <JournalIcon />, label: 'יומן' },
+  { screen: 'new-shot', icon: <CupIcon />, label: 'שוט חדש', fab: true },
   { screen: 'beans', icon: <BeanIcon />, label: 'פולים' },
   { screen: 'dashboard', icon: <ChartIcon />, label: 'נתונים' },
 ];
-
-const TITLES: Record<Screen, string> = {
-  home: 'בית',
-  shots: 'יומן',
-  beans: 'פולים',
-  dashboard: 'נתונים',
-  'new-shot': 'שוט חדש',
-  weekly: 'סיכום שבועי',
-  settings: 'הגדרות',
-};
-
-// מסכים שנכנסים אליהם ממסך אחר: כפתור חזרה במקום כפתור ההגדרות
-const PUSHED: Screen[] = ['new-shot', 'weekly', 'settings'];
 
 // מצב טעינה למסך מפוצל. שקט בכוונה: ה-chunk מקודם-אוחסן ב-service worker,
 // כך שברוב המקרים הוא כלל לא נראה. שומר על גובה כדי שהעמוד לא יקפוץ.
@@ -63,7 +53,7 @@ export default function App() {
     localStorage.setItem('theme', theme);
     // צבע שורת הסטטוס (PWA/דפדפן) עוקב אחרי המצב הנוכחי
     document.querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', theme === 'dark' ? '#160d07' : '#f1e2cf');
+      ?.setAttribute('content', theme === 'dark' ? '#2b1d16' : '#f2e8d9');
   }, [theme]);
 
   // אינטגרציית כפתור Back: כל מסך נרשם ב-history של הדפדפן,
@@ -100,40 +90,56 @@ export default function App() {
     scrollToTop(false);
   };
 
-  // בראש העמוד רואים כותרת גדולה. בגלילה היא מתחלפת בכותרת קטנה בסרגל
+  // "זכוכית מתעוררת": הכותרת שקופה בראש העמוד ומקבלת רקע זכוכית בגלילה
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 36);
+    const onScroll = () => setScrolled(window.scrollY > 8);
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  const pushed = PUSHED.includes(screen);
-  const tab = TABS.findIndex((t) => t.screen === screen);
+  // ביצת פסחא: 5 לחיצות רצופות על הלוגו מגבירות את גשם הפולים לרגע
+  const logoClicks = useRef({ n: 0, t: 0 });
+  const onLogoClick = () => {
+    const now = Date.now();
+    const c = logoClicks.current;
+    if (now - c.t > 800) c.n = 0; // איפוס אם עברה יותר משנייה בין לחיצות
+    c.t = now;
+    c.n += 1;
+    if (c.n >= 5) {
+      c.n = 0;
+      window.dispatchEvent(new Event('beans-burst'));
+    }
+  };
 
   return (
     <>
     <BeansBackground />
     <div className="app">
       <header className={`topbar ${scrolled ? 'scrolled' : ''}`}>
-        {pushed && (
-          <button className="round-btn glass" onClick={() => history.back()} aria-label="חזרה">
-            <BackIcon />
+        <h1 onClick={onLogoClick}><CupIcon size={24} /> יומן בריסטה חכם</h1>
+        <div className="topbar-actions">
+          <button
+            className={`theme-toggle ${screen === 'settings' ? 'active' : ''}`}
+            onClick={() => setScreen('settings')}
+            aria-label="הגדרות"
+            aria-current={screen === 'settings' ? 'page' : undefined}
+          >
+            <SettingsIcon size={21} />
           </button>
-        )}
-        <span className="bar-title" aria-hidden="true">{TITLES[screen]}</span>
-        {!pushed && (
-          <button className="round-btn glass" onClick={() => setScreen('settings')} aria-label="הגדרות">
-            <SettingsIcon />
+          <button
+            className="theme-toggle"
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            aria-label="החלפת מצב תצוגה"
+          >
+            {theme === 'dark' ? <SunIcon size={21} /> : <MoonIcon size={21} />}
           </button>
-        )}
+        </div>
       </header>
 
       {/* key על העטיפה מפעיל את אנימציית הכניסה בכל החלפת מסך */}
       <main key={screen} className="screen">
-        {/* הבית והשוט החדש כותבים כותרת משלהם: ברכה, ושם השלב */}
-        {screen !== 'home' && screen !== 'new-shot' && <LargeTitle>{TITLES[screen]}</LargeTitle>}
         {screen === 'home' && <HomeScreen navigate={setScreen} />}
         {screen === 'new-shot' && <NewShotScreen navigate={setScreen} />}
         {screen === 'shots' && <ShotsScreen />}
@@ -143,34 +149,35 @@ export default function App() {
           {screen === 'dashboard' && <AnalyticsScreen />}
           {/* סיכום שבועי — מסך צלילה מהבאנר בבית; Back מחזיר הביתה דרך ההיסטוריה */}
           {screen === 'weekly' && <WeeklySummaryScreen />}
-          {screen === 'settings' && <SettingsScreen theme={theme} onTheme={setTheme} />}
+          {screen === 'settings' && <SettingsScreen />}
         </Suspense>
       </main>
 
-      {/* בזמן שוט אין סרגל: מסך אחד, משימה אחת, ובלי הקשה בטעות באמצע חליטה */}
-      {screen !== 'new-shot' && (
-        <nav className="bottom-nav" aria-label="ניווט ראשי">
-          <div className="tabs glass">
-            <i
-              className={`lens ${tab < 0 ? 'off' : ''}`} aria-hidden="true"
-              style={{ '--i': Math.max(0, tab) } as CSSProperties}
-            />
-            {TABS.map((t) => (
-              <button
-                key={t.screen}
-                onClick={() => setScreen(t.screen)}
-                aria-current={screen === t.screen ? 'page' : undefined}
-              >
-                {t.icon}
-                {t.label}
-              </button>
-            ))}
-          </div>
-          <button className="nav-shot" onClick={() => setScreen('new-shot')} aria-label="שוט חדש">
-            <CupIcon size={30} />
-          </button>
-        </nav>
-      )}
+      <nav className="bottom-nav">
+        {NAV.map((item) =>
+          item.fab ? (
+            <button
+              key={item.screen}
+              className={`nav-fab ${screen === item.screen ? 'active' : ''}`}
+              onClick={() => setScreen(item.screen)}
+              aria-label={item.label}
+              aria-current={screen === item.screen ? 'page' : undefined}
+            >
+              {item.icon}
+            </button>
+          ) : (
+            <button
+              key={item.screen}
+              className={screen === item.screen ? 'active' : ''}
+              onClick={() => setScreen(item.screen)}
+              aria-current={screen === item.screen ? 'page' : undefined}
+            >
+              <span className="icon">{item.icon}</span>
+              {item.label}
+            </button>
+          ),
+        )}
+      </nav>
     </div>
     </>
   );

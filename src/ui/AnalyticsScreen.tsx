@@ -6,7 +6,7 @@ import {
   type Bag, type Bean, type DialInSession, type Grinder, type Shot, type UserProfile,
 } from '../domain/types';
 import { BarChart, LineChart, ScatterChart, Histogram, type Point, type ScatterPoint } from './charts';
-import { CountUp, StatTile, EmptyState, Range, ScreenSkeleton } from './components';
+import { CountUp, Field, StatTile, EmptyState, ScreenSkeleton } from './components';
 import { computeWinningWindow, shotAgeRatings } from '../services/freshness';
 import { auditAllAdvice, summarizeAudit } from '../services/adviceAudit';
 import { ENGINE_VERSION } from '../services/coffee/decide';
@@ -15,10 +15,10 @@ import { averageFlow, comparableSec, latestPrepSpread, timeBands, timedShots } f
 import { DEFAULT_STOP_GRAMS, DEFAULT_TIME_MAX_SEC, DEFAULT_TIME_MIN_SEC } from '../services/coffee/target';
 import { analyzeRecurringProblems } from '../services/recurringProblems';
 import { analyzable } from '../services/shotFilter';
-import { formatDateTime, isolateRanges, monthLabel, rangeText, shotsText, shotWeights, untimedText } from './labels';
+import { formatDateTime, shotsText, shotWeights, untimedText } from './labels';
 import { DashboardScreen } from './DashboardScreen';
 import { GrindAnalysisCard } from './GrindAnalysisCard';
-import { BulbIcon, ChevronDownIcon, GiftIcon, TrendIcon } from './icons';
+import { BeanIcon, BrainIcon, BulbIcon, ChartIcon, CoinIcon, CupIcon, FlameIcon, GearIcon, GiftIcon, LeafIcon, MedalIcon, ScaleIcon, SettingsIcon, StarIcon, TargetIcon, TasteIcon, TimerIcon, TrendIcon, TrophyIcon } from './icons';
 
 // ===== Coffee Shot Analytics =====
 // ניתוח ויזואלי של איכות ועקביות ההכנה, מהנתונים הקיימים בלבד.
@@ -77,7 +77,7 @@ function GrindTimeHeatmap({ shots, grinder, user }: {
   if (withGrind.length < 4 || grindValues.length < 2) {
     return missing > 0 ? (
       <div className="card">
-        <h2>מפת חום: טחינה × זמן</h2>
+        <h2><FlameIcon size={20} /> מפת חום: טחינה × זמן</h2>
         <p className="muted small">{untimedText(missing)}</p>
       </div>
     ) : null;
@@ -94,7 +94,7 @@ function GrindTimeHeatmap({ shots, grinder, user }: {
 
   return (
     <div className="card">
-      <h2>מפת חום: טחינה × זמן</h2>
+      <h2><FlameIcon size={20} /> מפת חום: טחינה × זמן</h2>
       <p className="muted small" style={{ marginTop: 0 }}>
         כל תא = דירוג ממוצע. כהה יותר = טעים יותר. הזמן בשניות, מתוקן לעצירה ב-{refStop} גרם.
         {' '}המטחנה: {grinder.name}.{grinder.dialResetAt && ' רק שוטים מהמספור הנוכחי.'}
@@ -104,7 +104,7 @@ function GrindTimeHeatmap({ shots, grinder, user }: {
           <thead>
             <tr>
               <th>טחינה \ זמן</th>
-              {bands.map((b) => <th key={b.label} style={{ textAlign: 'center' }}>{isolateRanges(b.label)}</th>)}
+              {bands.map((b) => <th key={b.label} style={{ textAlign: 'center' }}>{b.label}</th>)}
             </tr>
           </thead>
           <tbody>
@@ -185,7 +185,7 @@ function DialInHistory({ sessions: allSessions, shots, bags, beans, beanId = '' 
 
   return (
     <div className="card">
-      <h2>סשני הכיול שלי</h2>
+      <h2><SettingsIcon size={20} /> סשני הכיול שלי</h2>
       {speedInsight && <p className="small" style={{ color: 'var(--good)' }}>📈 {speedInsight}</p>}
       {sorted.slice(0, 8).map((s) => {
         const sessionShots = shots.filter((x) => x.dialInSessionId === s.id);
@@ -232,7 +232,7 @@ function CostDashboard({ shots: allShots, bags: allBags, beans, beanId = '' }: {
     if (!beanId) return null;
     return (
       <div className="card">
-        <h2>עלויות הקפה שלי — {scopeName}</h2>
+        <h2><CoinIcon size={20} /> עלויות הקפה שלי — {scopeName}</h2>
         <p className="muted small">
           אין מספיק שוטים עם מחיר בפולים האלה ({pricedShots.length}). הזן מחיר לשקית
           במסך הפולים, או בחר "כל הפולים יחד" כדי לראות את התמונה המלאה.
@@ -282,11 +282,11 @@ function CostDashboard({ shots: allShots, bags: allBags, beans, beanId = '' }: {
   const monthly = [...byMonth.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
     .slice(-6)
-    .map(([month, cost]) => ({ label: monthLabel(month), value: Math.round(cost) }));
+    .map(([month, cost]) => ({ label: month, value: Math.round(cost) }));
 
   return (
     <div className="card">
-      <h2>עלויות הקפה שלי{scopeName ? ` — ${scopeName}` : ''}</h2>
+      <h2><CoinIcon size={20} /> עלויות הקפה שלי{scopeName ? ` — ${scopeName}` : ''}</h2>
       <div className="stat-grid">
         <StatTile value={<CountUp value={avgCost} decimals={1} prefix="₪" />} label="עלות לשוט" />
         <StatTile value={<CountUp value={totalConsumed} decimals={0} prefix="₪" />} label="קפה שנצרך" />
@@ -339,9 +339,9 @@ function CoffeeWrapped({ shots, beans, onBack }: { shots: Shot[]; beans: Bean[];
   if (yearShots.length === 0) {
     return (
       <div className="card">
-        <h2>Coffee Wrapped {year}</h2>
+        <h2><GiftIcon size={20} /> Coffee Wrapped {year}</h2>
         <EmptyState icon={<GiftIcon size={40} />} text={`עדיין אין שוטים ב-${year}`} hint="ברגע שתתעד — הסיכום יתמלא." />
-        <button className="btn secondary block" onClick={onBack}>חזרה לניתוח</button>
+        <button className="btn block" onClick={onBack}>→ חזרה לניתוח</button>
       </div>
     );
   }
@@ -374,8 +374,8 @@ function CoffeeWrapped({ shots, beans, onBack }: { shots: Shot[]; beans: Bean[];
 
   return (
     <div>
-      <div className="card">
-        <h2>Coffee Wrapped {year}</h2>
+      <div className="card accent">
+        <h2><GiftIcon size={20} /> Coffee Wrapped {year}</h2>
         <p className="muted small" style={{ marginTop: 0 }}>השנה שלך באספרסו, במספרים.</p>
         <div className="stat-grid">
           <StatTile value={<CountUp value={yearShots.length} />} label="שוטים השנה" />
@@ -387,7 +387,7 @@ function CoffeeWrapped({ shots, beans, onBack }: { shots: Shot[]; beans: Bean[];
       </div>
 
       <div className="card">
-        <h2>השוט של השנה</h2>
+        <h2><TrophyIcon size={20} /> השוט של השנה</h2>
         <p style={{ margin: '4px 0' }}>
           <strong>{best.rating}/10</strong> · {beanMap.get(best.beanId)?.name ?? 'פולים'} ·{' '}
           {shotWeights(best)} ב-{best.brewTimeSec} שניות
@@ -396,7 +396,7 @@ function CoffeeWrapped({ shots, beans, onBack }: { shots: Shot[]; beans: Bean[];
       </div>
 
       <div className="card">
-        <h2>הפול של השנה</h2>
+        <h2><BeanIcon size={20} /> הפול של השנה</h2>
         <p style={{ margin: '4px 0' }}>
           <strong>{beanMap.get(topBeanId)?.name ?? 'פולים'}</strong>
           {beanMap.get(topBeanId)?.roastery && ` · ${beanMap.get(topBeanId)!.roastery}`}
@@ -407,7 +407,7 @@ function CoffeeWrapped({ shots, beans, onBack }: { shots: Shot[]; beans: Bean[];
 
       {firstAvg !== null && secondAvg !== null && (
         <div className="card">
-          <h2>המסע שלך</h2>
+          <h2><TrendIcon size={20} /> המסע שלך</h2>
           <div className="stat-grid">
             <StatTile value={<CountUp value={firstAvg} decimals={1} />} label="ממוצע — תחילת השנה" />
             <StatTile value={<CountUp value={secondAvg} decimals={1} />} label="ממוצע — ההמשך" />
@@ -422,7 +422,7 @@ function CoffeeWrapped({ shots, beans, onBack }: { shots: Shot[]; beans: Bean[];
         </div>
       )}
 
-      <button className="btn secondary block" onClick={onBack}>חזרה לניתוח</button>
+      <button className="btn block" onClick={onBack}>→ חזרה לניתוח</button>
     </div>
   );
 }
@@ -452,8 +452,8 @@ function buildInsights(shots: Shot[], user: UserProfile | undefined): Insight[] 
   // היחס המנצח
   const ratioBuckets: { label: string; test: (r: number) => boolean }[] = [
     { label: 'קצר מ-1:1.8', test: (r) => r < 1.8 },
-    { label: rangeText('1:1.8', '1:2.1'), test: (r) => r >= 1.8 && r < 2.1 },
-    { label: rangeText('1:2.1', '1:2.4'), test: (r) => r >= 2.1 && r < 2.4 },
+    { label: '1:1.8–1:2.1', test: (r) => r >= 1.8 && r < 2.1 },
+    { label: '1:2.1–1:2.4', test: (r) => r >= 2.1 && r < 2.4 },
     { label: 'ארוך מ-1:2.4', test: (r) => r >= 2.4 },
   ];
   const ratioStats = ratioBuckets
@@ -518,14 +518,14 @@ function FreshnessCurve({ shots, bags, allTime = false }: {
 
   return (
     <div className="card">
-      <h2>עקומת הטריות — דירוג מול גיל קלייה<AllTimeBadge on={allTime} /></h2>
+      <h2><LeafIcon size={20} /> עקומת הטריות — דירוג מול גיל קלייה<AllTimeBadge on={allTime} /></h2>
       <ScatterChart points={points} xLabel="ימים מהקלייה" yLabel="דירוג" />
       <p className="muted small">
         ● מלא = שוט מצוין ({GOOD_RATING}+) · ○ מתאר = שאר השוטים. איפה שהמלאים מתקבצים — שם הפולים שלך בשיא.
       </p>
       {winning ? (
-        <p className="small" style={{ color: 'var(--text)' }}>
-          חלון הטריות המנצח שלך: ימים {isolateRanges(winning.label)} מהקלייה — ממוצע {winning.avg.toFixed(1)} ({winning.count} שוטים).
+        <p className="small" style={{ color: 'var(--crema)' }}>
+          חלון הטריות המנצח שלך: ימים {winning.label} מהקלייה — ממוצע {winning.avg.toFixed(1)} ({winning.count} שוטים).
         </p>
       ) : (
         <p className="muted small">
@@ -559,7 +559,7 @@ function RecurringProblemsCard({ shots, beans, bags, grinders }: {
 
   return (
     <div className="card">
-      <h2>הבעיה החוזרת שלך</h2>
+      <h2><TasteIcon size={20} /> הבעיה החוזרת שלך</h2>
 
       <p className="small" style={{ margin: '2px 0 8px' }}>
         הבעיה שחוזרת אליך יותר מכל היא <b>{top.label}</b> —{' '}
@@ -573,7 +573,7 @@ function RecurringProblemsCard({ shots, beans, bags, grinders }: {
           {overIndexed.map((c, i) => (
             <span key={c.label}>
               {i > 0 && ' וב־'}
-              <b>{isolateRanges(c.label)}</b> ({c.share}% מהמופעים)
+              <b style={{ color: 'var(--crema)' }}>{c.label}</b> ({c.share}% מהמופעים)
             </span>
           ))}
           {' '}— שם כדאי לצפות לה מראש.
@@ -588,7 +588,7 @@ function RecurringProblemsCard({ shots, beans, bags, grinders }: {
       )}
 
       {top.bestFix ? (
-        <div className="inset">
+        <div style={{ background: 'var(--bg-elevated)', borderRadius: 10, padding: '9px 12px', margin: '8px 0' }}>
           <div className="coach-label" style={{ marginBottom: 4 }}>
             <BulbIcon size={15} /> מה עבד לך בפועל
           </div>
@@ -659,7 +659,7 @@ function AdviceReliabilityCard({ shots, grinders, scopeName = null }: {
 
   return (
     <div className="card">
-      <h2>אמינות ההמלצות{scopeName ? ` — ${scopeName}` : ''}</h2>
+      <h2><BrainIcon size={20} /> אמינות ההמלצות{scopeName ? ` — ${scopeName}` : ''}</h2>
       {now.followed >= MIN_FOLLOWED ? (
         <div className="stat-grid">
           <StatTile value={<CountUp value={now.followed} />} label="שינויים שיישמת" />
@@ -702,7 +702,6 @@ export function AnalyticsScreen() {
   const [wrapped, setWrapped] = useState(false);
   // מסנן קטגוריות — במקום מפל של 15 כרטיסים, מציגים קבוצה אחת בכל פעם
   const [cat, setCat] = useState<AnalyticsCat>('overview');
-  const [openCats, setOpenCats] = useState<Partial<Record<AnalyticsCat, boolean>>>({});
   // מסנן פולים. null = טרם נבחר, ולכן ברירת המחדל: הפולים שבשימוש עכשיו.
   // '' = כל הפולים. אחרת מזהה פולים ספציפיים.
   const [scope, setScope] = useState<string | null>(null);
@@ -722,7 +721,7 @@ export function AnalyticsScreen() {
       <div>
         <DashboardScreen />
         <div className="card">
-          <h2>ניתוח מתקדם</h2>
+          <h2><TrendIcon size={20} /> ניתוח מתקדם</h2>
           <EmptyState
             icon={<TrendIcon size={40} />}
             text="הניתוח מתעורר אחרי 2 שוטים לפחות"
@@ -828,46 +827,59 @@ export function AnalyticsScreen() {
   const spread = latestPrepSpread(scoped, bags, grinders);
 
   const insights = buildInsights(scoped, user);
+  const show = (c: AnalyticsCat) => cat === 'all' || cat === c;
 
   return (
     <div>
-      {beanOptions.length > 1 && (
-        <div className="filter-row" style={{ gridTemplateColumns: '1fr' }}>
-          <select
-            aria-label="הפולים בניתוח" value={scopeId}
-            onChange={(e) => { setSwap('scope'); setScope(e.target.value); }}
-          >
-            {beanOptions.map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}{id === activeBeanId ? ' — בשימוש עכשיו' : ''}
-              </option>
-            ))}
-            <option value="">כל הפולים יחד</option>
-          </select>
-        </div>
-      )}
-      <div className="chips scroll" role="group" aria-label="סינון הנתונים לפי קטגוריה">
-        {ANALYTICS_CATS.map((c) => (
-          <button
-            key={c.value}
-            type="button"
-            className={`chip ${cat === c.value ? 'selected' : ''}`}
-            aria-pressed={cat === c.value}
-            onClick={(e) => {
-              setSwap('cat');
-              setCat(c.value);
-              e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
-            }}
-          >
-            {c.label}
-          </button>
-        ))}
-      </div>
-      {beanOptions.length > 1 && scopeId && !scopedEnough && (
-        <p className="small" style={{ color: 'var(--warn)' }}>
-          עדיין {shotsText(scoped.length)} בפולים האלה. הגרפים והממוצעים יתמלאו מהשוט השני.
+      <div className="card accent">
+        <h2><TrendIcon size={20} /> הנתונים שלי</h2>
+        <p className="muted small" style={{ marginTop: 0 }}>
+          {shots.length} שוטים מתועדים — מבט על, איכות, מגמות, טחינה, עקביות ועלות.
         </p>
-      )}
+        <button className="btn secondary block" style={{ marginBottom: 12 }} onClick={() => setWrapped(true)}>
+          <GiftIcon size={18} /> Coffee Wrapped — סיכום השנה שלי
+        </button>
+        {/* סינון קטגוריות — כדי שלא הכל ייפול בבת אחת */}
+        <div className="chips" role="group" aria-label="סינון הנתונים לפי קטגוריה">
+          {ANALYTICS_CATS.map((c) => (
+            <button
+              key={c.value}
+              type="button"
+              className={`chip ${cat === c.value ? 'selected' : ''}`}
+              aria-pressed={cat === c.value}
+              onClick={() => { setSwap('cat'); setCat(c.value); }}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+
+        {/* מסנן פולים — רלוונטי רק כשיש יותר מסוג אחד בהיסטוריה */}
+        {beanOptions.length > 1 && (
+          <div style={{ marginTop: 12 }}>
+            <Field label="הפולים בניתוח">
+              <select value={scopeId} onChange={(e) => { setSwap('scope'); setScope(e.target.value); }}>
+                {beanOptions.map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}{id === activeBeanId ? ' — בשימוש עכשיו' : ''}
+                  </option>
+                ))}
+                <option value="">כל הפולים יחד</option>
+              </select>
+            </Field>
+            <p className="muted small" style={{ marginTop: -2 }}>
+              {scopeId
+                ? `${scoped.length} שוטים בפולים האלה. כל הקטגוריות מחושבות עליהם בלבד. היחיד שנשאר על כל ההיסטוריה הוא עקומת הטריות, כי היא לומדת בכמה ימים מהקלייה הפולים בשיא אצלך, ולזה צריך את כל השקיות. ניתוח הטחינה מכסה את השוטים של הפולים האלה על המטחנה והמספור הנוכחיים.`
+                : 'כל השוטים יחד. בגרף הטחינה יופיע קו מפריד בכל החלפת פולים — הקפיצה שם היא פולים חדשים, לא סחיפה.'}
+            </p>
+            {scopeId && !scopedEnough && (
+              <p className="small" style={{ color: 'var(--warn)', marginTop: 4 }}>
+                עדיין {scoped.length} שוטים בפולים האלה — הגרפים והממוצעים יתמלאו מהשוט השני.
+              </p>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* המפתח כולל גם את הפולים, כדי שהחלפת מסנן תריץ תנועה — אבל לא את
           אותה תנועה: החלפת קטגוריה מחליפה אילו כרטיסים מוצגים (כניסה
@@ -875,49 +887,14 @@ export function AnalyticsScreen() {
           (הצלבה קצרה, בלי להזיז תוכן שנקרא ברגע זה). */}
       <div className={swap === 'cat' ? 'cat-swap' : 'scope-swap'} key={`${cat}|${scopeId}`}>
 
-      {cat !== 'all' ? section(cat) : ANALYTICS_CATS.filter((c) => c.value !== 'all').map((c) => {
-        // הכול ביחד הוא כעשרים וחמישה כרטיסים, ולכן כל קבוצה נפתחת בנפרד
-        const open = openCats[c.value] ?? false;
-        return (
-          <div key={c.value}>
-            <button
-              type="button" className="section-toggle" aria-expanded={open}
-              onClick={() => setOpenCats((p) => ({ ...p, [c.value]: !open }))}
-            >
-              <span>{c.label}</span>
-              <span className="chev-turn" aria-hidden="true"><ChevronDownIcon size={20} /></span>
-            </button>
-            {open && section(c.value)}
-          </div>
-        );
-      })}
-
-      </div>
-
-      {beanOptions.length > 1 && (
-        <p className="muted small">
-          {scopeId
-            ? `${shotsText(scoped.length)} בפולים האלה. כל הקטגוריות מחושבות עליהם בלבד. היחיד שנשאר על כל ההיסטוריה הוא עקומת הטריות, כי היא לומדת בכמה ימים מהקלייה הפולים בשיא אצלך, ולזה צריך את כל השקיות. ניתוח הטחינה מכסה את השוטים של הפולים האלה על המטחנה והמספור הנוכחיים.`
-            : 'כל השוטים יחד. בגרף הטחינה יופיע קו מפריד בכל החלפת פולים — הקפיצה שם היא פולים חדשים, לא סחיפה.'}
-        </p>
-      )}
-      <button className="btn secondary block" style={{ marginBottom: 14 }} onClick={() => setWrapped(true)}>
-        <GiftIcon size={20} /> סיכום השנה שלי
-      </button>
-    </div>
-  );
-
-  function section(c: AnalyticsCat) {
-    const show = (x: AnalyticsCat) => x === c;
-    return (
-      <>
       {/* מבט על — ה-Dashboard המלא, מסונן לפולים שנבחרו */}
       {show('overview') && <DashboardScreen beanId={scopeId} />}
 
       {/* ממוצעי הכנה */}
       {show('quality') && scopedEnough && (
         <div className="card">
-          <h2>ממוצעי ההכנה
+          <h2>
+            <ScaleIcon size={20} /> ממוצעי ההכנה
             {scopeId ? ` — ${beanName(scopeId)}` : ' שלי'}
           </h2>
           <div className="stat-grid">
@@ -944,7 +921,7 @@ export function AnalyticsScreen() {
       {/* עקביות */}
       {show('consistency') && (
         <div className="card">
-          <h2>פיזור ההכנה{scopeId ? ` — ${beanName(scopeId)}` : ''}</h2>
+          <h2><TargetIcon size={20} /> פיזור ההכנה{scopeId ? ` — ${beanName(scopeId)}` : ''}</h2>
           {spread ? (
             <>
               <div className="stat-grid">
@@ -985,7 +962,7 @@ export function AnalyticsScreen() {
       {/* דירוג לאורך זמן */}
       {show('quality') && scopedEnough && (
         <div className="card">
-          <h2>דירוג לאורך זמן</h2>
+          <h2><StarIcon size={20} /> דירוג לאורך זמן</h2>
           <LineChart points={ratingPoints} overlay={ratingMA} overlayLabel="ממוצע נע (5 שוטים)" />
           <p className="muted small">הקו המקווקו הוא הממוצע הנע — הוא מראה את המגמה האמיתית בלי רעש של שוט בודד.</p>
         </div>
@@ -994,10 +971,10 @@ export function AnalyticsScreen() {
       {/* זמן חליטה */}
       {show('trends') && (timePoints.length >= 2 || untimedPoints > 0) && (
         <div className="card">
-          <h2>זמן חליטה לאורך זמן</h2>
+          <h2><TimerIcon size={20} /> זמן חליטה לאורך זמן</h2>
           {timePoints.length >= 2 && (
             <>
-              <LineChart points={timePoints} unit="s" band={{ from: timeMin, to: timeMax, label: <>הטווח שלך <Range from={timeMin} to={timeMax} /></> }} />
+              <LineChart points={timePoints} unit="s" band={{ from: timeMin, to: timeMax, label: `הטווח שלך ${timeMin}–${timeMax}` }} />
               <p className="muted small">
                 הזמנים מתוקנים לעצירה ב-{refStop} גרם, והרצועה היא הטווח שהגדרת. הזמן שנמדד בפועל מופיע ביומן.
               </p>
@@ -1010,15 +987,15 @@ export function AnalyticsScreen() {
       {/* יחס חליטה */}
       {show('trends') && ratioPoints.length >= 2 && (
         <div className="card">
-          <h2>יחס חליטה (Brew Ratio) לאורך זמן</h2>
-          <LineChart points={ratioPoints} band={{ from: 1.8, to: 2.4, label: <>טווח קלאסי <Range from="1:1.8" to="1:2.4" /></> }} />
+          <h2><ScaleIcon size={20} /> יחס חליטה (Brew Ratio) לאורך זמן</h2>
+          <LineChart points={ratioPoints} band={{ from: 1.8, to: 2.4, label: 'טווח קלאסי 1:1.8–1:2.4' }} />
         </div>
       )}
 
       {/* דרגת טחינה */}
       {show('trends') && grindPoints.length >= 2 && grindGrinder && (
         <div className="card">
-          <h2>דרגת טחינה לאורך זמן — {grindGrinder.name}</h2>
+          <h2><GearIcon size={20} /> דרגת טחינה לאורך זמן — {grindGrinder.name}</h2>
           <LineChart points={grindPoints} markers={grindMarkers} />
           <p className="muted small">
             מסע הכיול שלך: שינויי הטחינה מספרים איך התאמת את עצמך לפולים ולטריות שלהם.
@@ -1030,7 +1007,7 @@ export function AnalyticsScreen() {
       {/* Dose מול Yield */}
       {show('quality') && scatterPoints.length >= 2 && (
         <div className="card">
-          <h2>מנה (Dose) מול תוצאה (Yield)</h2>
+          <h2><CupIcon size={20} /> מנה (Dose) מול תוצאה (Yield)</h2>
           <ScatterChart points={scatterPoints} xLabel="גרם נכנס (Dose)" yLabel="גרם יוצא (Yield)" />
           <p className="muted small">
             ● עיגול מלא = שוט מצוין (דירוג {GOOD_RATING}+) · ○ מתאר = שאר השוטים.
@@ -1054,7 +1031,7 @@ export function AnalyticsScreen() {
       {/* התפלגות הצלחה */}
       {show('quality') && (
       <div className="card">
-        <h2>התפלגות הצלחה</h2>
+        <h2><MedalIcon size={20} /> התפלגות הצלחה</h2>
         <div className="dist-bar" role="img" aria-label={`התפלגות הצלחה: ${excellent} מצוינים, ${good} טובים, ${weak} חלשים`}>
           {excellent > 0 && (
             <div className="dist-seg" style={{ flex: excellent, background: 'var(--good)' }}>
@@ -1073,9 +1050,9 @@ export function AnalyticsScreen() {
           )}
         </div>
         <div className="dist-legend">
-          <span><span className="dist-dot" style={{ background: 'var(--good)' }} />מצוינים, <Range from={8} to={10} /> ({excellent})</span>
-          <span><span className="dist-dot" style={{ background: 'var(--warn)' }} />טובים, <Range from={6} to={7} /> ({good})</span>
-          <span><span className="dist-dot" style={{ background: 'var(--bad)' }} />חלשים, <Range from={1} to={5} /> ({weak})</span>
+          <span><span className="dist-dot" style={{ background: 'var(--good)' }} />מצוינים 8–10 ({excellent})</span>
+          <span><span className="dist-dot" style={{ background: 'var(--warn)' }} />טובים 6–7 ({good})</span>
+          <span><span className="dist-dot" style={{ background: 'var(--bad)' }} />חלשים 1–5 ({weak})</span>
         </div>
       </div>
       )}
@@ -1083,24 +1060,25 @@ export function AnalyticsScreen() {
       {/* היסטוגרמת דירוגים */}
       {show('quality') && (
         <div className="card">
-          <h2>התפלגות הדירוגים</h2>
+          <h2><ChartIcon size={20} /> התפלגות הדירוגים</h2>
           <Histogram bins={histBins} />
         </div>
       )}
 
       {/* תובנות */}
       {show('quality') && insights.length > 0 && (
-        <div className="card">
-          <h2>תובנות אישיות</h2>
+        <div className="card accent">
+          <h2><BulbIcon size={20} /> תובנות אישיות</h2>
           {insights.map((ins, i) => (
             <div key={i} className="insight-item">
               <span className="insight-icon" aria-hidden="true">{ins.icon}</span>
-              <span>{isolateRanges(ins.text)}</span>
+              <span>{ins.text}</span>
             </div>
           ))}
         </div>
       )}
-      </>
-    );
-  }
+
+      </div>
+    </div>
+  );
 }

@@ -6,8 +6,8 @@ import { makeInRange } from '../services/coffee/context';
 import { DEFAULT_STOP_GRAMS } from '../services/coffee/target';
 import { shotRatio } from '../domain/types';
 import { CountUp, ScreenSkeleton, StatTile } from './components';
-import { formatDateTime, rangeText, ratingClass, shotsText, shotWeights } from './labels';
-import { BackIcon, BulbIcon, ForwardIcon } from './icons';
+import { formatDateTime, ratingClass, shotsText, shotWeights } from './labels';
+import { BulbIcon, ChartIcon, TargetIcon, TrendIcon, TrophyIcon } from './icons';
 
 // ===== סיכום שבועי =====
 // המוטיב: טבעת הטיימר החתומה של האפליקציה בתפקיד חדש — מד הממוצע השבועי.
@@ -22,11 +22,10 @@ function weekLabel(start: Date, end: Date): string {
   const opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long' };
   const last = new Date(end.getTime() - 86400000);
   const sameMonth = start.getMonth() === last.getMonth();
-  const to = last.toLocaleDateString('he-IL', opts);
-  // באותו חודש הטווח הוא שני מספרים, ונקרא משמאל לימין. בין חודשים הוא משפט עברי
-  return sameMonth
-    ? to.replace(String(last.getDate()), rangeText(start.getDate(), last.getDate()))
-    : `${start.toLocaleDateString('he-IL', opts)} עד ${to}`;
+  const from = sameMonth
+    ? String(start.getDate())
+    : start.toLocaleDateString('he-IL', opts);
+  return `${from}–${last.toLocaleDateString('he-IL', opts)}`;
 }
 
 export function WeeklySummaryScreen() {
@@ -89,27 +88,29 @@ export function WeeklySummaryScreen() {
 
   return (
     <div>
-      <div className="card">
+      <div className="card accent">
+        <h2><TrendIcon size={20} /> סיכום שבועי</h2>
+
         <div className="wk-nav">
           <button
-            type="button" className="round-btn"
+            type="button"
             aria-label="שבוע קודם"
             disabled={offset >= maxBack}
             onClick={() => setOffset(offset + 1)}
           >
-            <BackIcon size={20} />
+            ‹
           </button>
           <span className="wk-range">
             {weekLabel(wk.start, wk.end)}
-            {offset === 0 && <span className="muted small" style={{ display: 'block' }}>השבוע</span>}
+            {offset === 0 && <span className="muted small"> · השבוע</span>}
           </span>
           <button
-            type="button" className="round-btn"
+            type="button"
             aria-label="שבוע הבא"
             disabled={offset === 0}
             onClick={() => setOffset(offset - 1)}
           >
-            <ForwardIcon size={20} />
+            ›
           </button>
         </div>
 
@@ -123,7 +124,7 @@ export function WeeklySummaryScreen() {
             {wk.avgRating !== null && (
               <div className="wk-ring" dir="ltr">
                 <svg width="164" height="164" viewBox="0 0 164 164" aria-hidden="true">
-                  <circle cx="82" cy="82" r={RING_R} fill="none" stroke="var(--bg-elevated)" strokeWidth="9" />
+                  <circle cx="82" cy="82" r={RING_R} fill="none" stroke="var(--border-soft)" strokeWidth="9" />
                   <circle
                     cx="82" cy="82" r={RING_R} fill="none"
                     stroke="var(--accent)" strokeWidth="9" strokeLinecap="round"
@@ -133,11 +134,11 @@ export function WeeklySummaryScreen() {
                 </svg>
                 <div className="wk-ring-num">
                   <span className="n">{wk.avgRating.toFixed(1)}</span>
-                  <span className="l" dir="rtl">
+                  <span className="l">
                     ממוצע שבועי
                     {diff !== null && diff !== 0 && (
-                      <b style={{ display: 'block', color: diff > 0 ? 'var(--good)' : 'var(--warn)' }}>
-                        {diff > 0 ? '‎↑' : '‎↓'}{Math.abs(diff).toFixed(1)}
+                      <b style={{ color: diff > 0 ? 'var(--good)' : 'var(--warn)' }}>
+                        {' '}{diff > 0 ? '‎↑' : '‎↓'}{Math.abs(diff).toFixed(1)}
                       </b>
                     )}
                   </span>
@@ -161,7 +162,7 @@ export function WeeklySummaryScreen() {
       {/* הדופק שלך — טרנד עקביות מול השבוע שעבר */}
       {wk.count > 0 && (
         <div className="card">
-          <h2>הדופק שלך</h2>
+          <h2><TargetIcon size={20} /> הדופק שלך</h2>
           {wk.inTargetPct === null ? (
             <p className="small" style={{ margin: 0 }}>
               אי אפשר לשפוט את הזמן של השוטים {week}. כדי להשוות צריך משקל עצירה קרוב ל-{refStop} גרם, בסלסלה שאינה מלחיצה.
@@ -190,7 +191,7 @@ export function WeeklySummaryScreen() {
 
       {wk.count > 0 && (
         <div className="card">
-          <h2>שוטים לפי יום</h2>
+          <h2><ChartIcon size={20} /> שוטים לפי יום</h2>
           <div className="wk-days">
             {wk.days.map((n, i) => (
               <span className="wk-day" key={i}>
@@ -208,7 +209,7 @@ export function WeeklySummaryScreen() {
 
       {wk.bestShot && (
         <div className="card">
-          <h2>השוט של השבוע</h2>
+          <h2><TrophyIcon size={20} /> השוט של השבוע</h2>
           <div className="shot-item" style={{ cursor: 'default' }}>
             <span className={`shot-rating ${ratingClass(wk.bestShot.rating)}`}>{wk.bestShot.rating}</span>
             <span style={{ flex: 1 }}>

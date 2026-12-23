@@ -56,6 +56,15 @@
   --glass-ink: #ffe6c2; /* טקסט על כפתור זכוכית */
   --glass-fill: linear-gradient(160deg, rgba(255, 190, 110, 0.38), rgba(255, 150, 70, 0.2)); /* צ'יפ נבחר */
   --glass-fill-ink: #fff1dd;
+  /* גימור הזכוכית: אור על הקצה העליון, הדגשת הלשונית הפעילה וצל רך.
+     מראה בלבד, בלי שינוי של גודל או מיקום */
+  --bar-veil: 70%; /* צפיפות הסרגל והכותרת. נמוך יותר = שקוף יותר, והתוויות פחות קריאות */
+  --edge: rgba(255, 232, 200, 0.26);
+  --edge-soft: rgba(255, 232, 200, 0.2);
+  --lens: rgba(255, 214, 160, 0.13);
+  --glass-tint: rgba(255, 220, 175, 0.09);
+  --edge-low: rgba(255, 190, 120, 0.1);
+  --lift: rgba(0, 0, 0, 0.24);
   --good: #93c47f;
   --warn: #e0b45e;
   --bad: #dd8171;
@@ -109,6 +118,13 @@
   --glass-ink: #6e3f10;
   --glass-fill: linear-gradient(160deg, rgba(160, 84, 22, 0.97), rgba(138, 70, 18, 0.95));
   --glass-fill-ink: #fff4e4;
+  --bar-veil: 78%;
+  --edge: rgba(255, 255, 255, 0.85);
+  --edge-soft: rgba(255, 255, 255, 0.8);
+  --lens: rgba(165, 100, 42, 0.12);
+  --glass-tint: rgba(255, 255, 255, 0.5);
+  --edge-low: rgba(200, 120, 50, 0.1);
+  --lift: rgba(90, 60, 30, 0.1);
   --good: #41682f;
   --warn: #7a5a1d;
   --bad: #ad4a39;
@@ -205,17 +221,17 @@ button:focus-visible {
   /* במנוחה: שקופה לגמרי — רואים את פולי הקפה נופלים */
   background: transparent;
   border-bottom: 1px solid transparent;
-  transition: background 0.25s ease, border-color 0.25s ease;
+  transition: background 0.25s ease, box-shadow 0.25s ease;
   /* אותה סיבה כמו בסרגל התחתון — שכבה משלה, שלא תיסחף בגלילה ב-iOS */
   transform: translateZ(0);
 }
 /* "זכוכית מתעוררת": בגלילה הכותרת מקבלת זכוכית קפה — כמו הניווט התחתון.
    הטקסטים שעוברים מתחתיה מיטשטשים מאחורי הזכוכית במקום להתנגש בכותרת. */
 .topbar.scrolled {
-  background: color-mix(in srgb, var(--bg-elevated) 85%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border-bottom-color: var(--hairline);
+  background: color-mix(in srgb, var(--bg-elevated) var(--bar-veil), transparent);
+  backdrop-filter: blur(20px) saturate(125%);
+  -webkit-backdrop-filter: blur(20px) saturate(125%);
+  box-shadow: inset 0 -1px 0 var(--edge), 0 8px 24px var(--lift);
 }
 .topbar h1 {
   font-size: 1.3rem;
@@ -229,7 +245,11 @@ button:focus-visible {
 }
 .topbar-actions { display: flex; gap: 8px; }
 .theme-toggle {
-  background: var(--bg-elevated);
+  /* בלי טשטוש: הכפתור יושב על כותרת שכבר מטשטשת */
+  background:
+    linear-gradient(160deg, var(--glass-tint), transparent 75%),
+    color-mix(in srgb, var(--bg-elevated) 80%, transparent);
+  box-shadow: inset 0 1px 0 var(--edge), 0 4px 12px var(--lift);
   border: 1px solid var(--border-soft);
   color: var(--text);
   border-radius: 50%;
@@ -260,10 +280,11 @@ button:focus-visible {
   grid-template-columns: repeat(5, 1fr);
   justify-items: center;
   align-items: center;
-  background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border-top: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--bg-elevated) var(--bar-veil), transparent);
+  backdrop-filter: blur(20px) saturate(125%);
+  -webkit-backdrop-filter: blur(20px) saturate(125%);
+  border-top: 1px solid transparent;
+  box-shadow: inset 0 1px 0 var(--edge), 0 -8px 24px var(--lift);
   /* ה-safe-area *הוא* אזור מחוון הבית — אין צורך להוסיף לו ריפוד משלנו.
      max() שומר על מרווח סימטרי במכשירים בלי notch, שבהם ה-inset הוא 0. */
   padding: 5px 4px max(5px, env(safe-area-inset-bottom));
@@ -286,8 +307,9 @@ button:focus-visible {
   align-items: center;
   gap: 3px;
   cursor: pointer;
+  min-width: 60px; /* הדגשה ברוחב אחיד, בלי תלות באורך התווית */
   padding: 5px 11px;
-  border-radius: 12px;
+  border-radius: 16px;
   font-family: inherit;
   transition: color var(--speed), background var(--speed), transform var(--speed) var(--spring);
 }
@@ -299,6 +321,8 @@ button:focus-visible {
 .bottom-nav button:active { transform: scale(0.92); }
 .bottom-nav button.active {
   color: var(--accent-strong);
+  background: var(--lens);
+  box-shadow: inset 0 1px 0 var(--edge-soft), inset 0 0 0 0.5px var(--edge-soft);
 }
 .bottom-nav button.active .icon { transform: translateY(-1px) scale(1.06); }
 
@@ -306,6 +330,7 @@ button:focus-visible {
    הסלקטור כולל את .bottom-nav כדי לגבור על כללי הכפתור הכלליים של הניווט */
 .bottom-nav button.nav-fab {
   flex: none;
+  min-width: 0;
   width: 58px;
   height: 58px;
   margin-top: -24px; /* מורם מעל סרגל הניווט */
@@ -318,11 +343,12 @@ button:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  /* טבעת "חיתוך" בצבע הרקע + צל עומק + זוהר חם */
+  /* אור בקצה העליון, חום בתחתון, טבעת "חיתוך" שקופה מעט וצל עומק */
   box-shadow:
-    0 0 0 6px var(--bg-elevated),
-    0 6px 16px rgba(0, 0, 0, 0.35),
-    0 2px 30px color-mix(in srgb, var(--accent) 35%, transparent);
+    inset 0 1px 0 rgba(255, 240, 220, 0.55),
+    inset 0 -9px 14px -9px rgba(255, 205, 150, 0.6),
+    0 0 0 5px color-mix(in srgb, var(--bg-elevated) 78%, transparent),
+    0 8px 20px rgba(0, 0, 0, 0.32);
   transition: transform 0.16s var(--spring), box-shadow var(--speed), filter var(--speed);
 }
 .bottom-nav button.nav-fab:hover { filter: brightness(1.08); }
@@ -332,9 +358,10 @@ button:focus-visible {
   background: var(--fab-bg);
   filter: brightness(1.1);
   box-shadow:
-    0 0 0 6px var(--bg-elevated),
-    0 6px 16px rgba(0, 0, 0, 0.35),
-    0 2px 34px color-mix(in srgb, var(--accent) 55%, transparent);
+    inset 0 1px 0 rgba(255, 240, 220, 0.55),
+    inset 0 -9px 14px -9px rgba(255, 205, 150, 0.6),
+    0 0 0 5px color-mix(in srgb, var(--bg-elevated) 78%, transparent),
+    0 8px 20px rgba(0, 0, 0, 0.32);
 }
 .bottom-nav button.nav-fab svg { display: block; }
 
@@ -351,7 +378,7 @@ button:focus-visible {
      טשטוש-רקע נשאר רק על שני משטחי ה-chrome (הכותרת והסרגל) — שניים
      קבועים, לא עשרים משתנים. */
   border: 1px solid var(--border-soft);
-  border-top-color: var(--hairline); /* "קרמה" — פס אור עדין בקצה העליון */
+  border-top-color: var(--edge-soft); /* "קרמה" — פס אור עדין בקצה העליון */
   border-radius: var(--radius);
   padding: 16px;
   margin-bottom: 16px;
@@ -602,7 +629,7 @@ button.btn {
   letter-spacing: 0.1px;
   cursor: pointer;
   font-family: inherit;
-  box-shadow: inset 0 1px 0 rgba(255, 226, 180, 0.3), 0 0 0 rgba(0, 0, 0, 0);
+  box-shadow: inset 0 1px 0 var(--edge), inset 0 -9px 14px -10px var(--edge-low), 0 4px 14px var(--lift);
   transition: transform 0.15s var(--spring), box-shadow 0.3s, background 0.3s;
 }
 button.btn:hover {
@@ -613,10 +640,10 @@ button.btn:active { transform: scale(0.97); }
 button.btn:focus-visible { outline: 3px solid var(--glass-border); outline-offset: 2px; }
 button.btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; box-shadow: none; }
 button.btn.secondary {
-  background: color-mix(in srgb, var(--crema) 5%, transparent);
+  background: var(--glass-tint);
   color: var(--text);
   border: 1px solid color-mix(in srgb, var(--glass-border) 50%, transparent);
-  box-shadow: none;
+  box-shadow: inset 0 1px 0 var(--edge-soft);
 }
 button.btn.secondary:hover {
   border-color: var(--glass-border);
@@ -657,7 +684,7 @@ button.btn.small { min-height: 44px; padding: 9px 16px; font-size: 0.84rem; font
   color: var(--glass-fill-ink);
   border-color: var(--glass-border);
   font-weight: 700;
-  box-shadow: 0 0 16px color-mix(in srgb, var(--glow) 75%, transparent);
+  box-shadow: inset 0 1px 0 var(--edge);
 }
 
 /* ---- דירוג ---- */
@@ -1567,6 +1594,15 @@ button.alert-toggle {
 }
 
 /* ---- הפחתת תנועה: כיבוי כל האנימציות ---- */
+/* מי שביקש פחות שקיפות מקבל סרגלים אטומים */
+@media (prefers-reduced-transparency: reduce) {
+  .topbar.scrolled, .bottom-nav {
+    background: var(--bg-elevated);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

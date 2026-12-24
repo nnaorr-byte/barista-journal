@@ -7,7 +7,7 @@ import { WarnIcon } from './icons';
 const STRENGTHS = (Object.entries(STRENGTH_LABELS) as [Strength, string][]).map(([value, label]) => ({ value, label }));
 const FLOWS = (Object.entries(FLOW_LABELS) as [FlowSeen, string][]).map(([value, label]) => ({ value, label }));
 
-// שלושת המשקלים. הערכים של השוט הקודם מופיעים כרמז אפור בלבד, אף פעם לא כהזנה
+// שלושת המשקלים. הערכים של השוט הקודם מופיעים כרמז אפור. רק שוט מהיר ממלא אותם מראש
 export function WeightFields(p: {
   dose: string; onDose: (v: string) => void;
   stop: string; onStop: (v: string) => void;

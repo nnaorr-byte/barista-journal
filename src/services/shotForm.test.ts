@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Grinder, Shot } from '../domain/types';
 import { bag, bean, grinder, shot } from './coffee/testData';
 import {
-  checkShot, draftDose, draftProblem, formDose, formGrinder, parseNumber, savedRecipe, type ShotFields,
+  checkShot, draftDose, draftProblem, formDose, formGrinder, parseNumber, quickWeights, savedRecipe, type ShotFields,
 } from './shotForm';
 
 const fields: ShotFields = { dose: '16', stop: '28', stopNotMeasured: false, final: '32', time: '29', grind: '9.5' };
@@ -51,6 +51,16 @@ describe('formDose', () => {
     expect(formDose(null, 17, 16)).toBe('17');
     expect(formDose(null, undefined, 18)).toBe('18');
     expect(formDose(null, undefined, undefined)).toBe('16');
+  });
+});
+
+describe('quickWeights', () => {
+  it('a quick shot starts from the stop and final weights of the previous shot', () => {
+    expect(quickWeights(shot(1, { yieldStopGrams: 28, yieldGrams: 32.5 }))).toEqual({ stop: '28', final: '32.5' });
+  });
+  it('a weight that was never measured stays empty', () => {
+    expect(quickWeights(shot(1, { yieldStopGrams: null, yieldGrams: 32 }))).toEqual({ stop: '', final: '32' });
+    expect(quickWeights(shot(1, { yieldStopGrams: undefined, yieldGrams: 0 }))).toEqual({ stop: '', final: '' });
   });
 });
 

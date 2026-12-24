@@ -85,6 +85,13 @@ export function formDose(
   return typed ?? String(recommended ?? defaultDose ?? 16);
 }
 
+// שוט מהיר מתחיל משני המשקלים של השוט הקודם, לבקשת נאור, והם ניתנים לתיקון.
+// משקל שלא נמדד נשאר ריק. זמן, טעם ודירוג לא מועתקים
+export function quickWeights(previous: Shot): { stop: string; final: string } {
+  const text = (v: number | null | undefined) => (v ? String(v) : '');
+  return { stop: text(previous.yieldStopGrams), final: text(previous.yieldGrams) };
+}
+
 // המנה שחוזרת מטיוטה. מנה שלא נגעו בה תבוא שוב מההמלצה.
 // טיוטה ישנה בלי doseTyped נחשבת כאילו הוקלדה
 export function draftDose(d: { dose?: string; doseTyped?: boolean }): string | null {

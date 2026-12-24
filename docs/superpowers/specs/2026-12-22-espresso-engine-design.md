@@ -107,6 +107,9 @@ Reliable output needs reliable input.
    final yield, taste, notes and rating. Saving without retyping them records the old
    shot as a new measurement. Previous values will appear only as a grey hint, never
    as an entry. Quick repeat also uses the normal time range, not last time ± 2 s.
+   **Changed 2026-12-24 at Naor's request:** quick repeat fills in the stop weight and
+   the final weight from the previous shot, and both can be edited. Time, taste, notes
+   and rating are still never copied.
 3. **Impossible values block saving:** `S > Y`, or any value of zero or less.
 4. **Unlikely values ask for confirmation:** `Y − S` above 8 g, `T` below 8 s or above
    70 s, `Y / D` below 1 or above 4, `D` more than 2 g from the usual dose.

@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { bagRepo, dialInRepo, shotRepo } from '../db/repositories';
 import { nextShotRecommendation, repeatShot } from '../services/nextShot';
-import { checkShot, draftDose, draftProblem, formDose, formGrinder, parseNumber, savedRecipe } from '../services/shotForm';
+import { checkShot, draftDose, draftProblem, formDose, formGrinder, parseNumber, quickWeights, savedRecipe } from '../services/shotForm';
 import { isPressurized, shotMetrics } from '../services/coffee/measurements';
 import { sessionRecipe, shotToKeep } from '../services/coffee/dialIn';
 import { KEEP_RECIPE } from '../services/coffee/explain';
@@ -99,6 +99,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
   const [yieldGrams, setYieldGrams] = useState(''); // גרם סופי אחרי טפטוף
   const [brewTime, setBrewTime] = useState('');
   const [quick, setQuick] = useState(false); // מצב "שוט מהיר"
+  const quickRef = useRef(quick);
+  quickRef.current = quick;
   // המכונה נחנקה: אין זמן, אין טעם, אין Yield אמיתי. השוט נשמר בכל זאת
   // כי דרגת הטחינה שלו היא המידע — הקצה הדק של הפולים האלה.
   const [choked, setChoked] = useState(false);
@@ -151,7 +153,10 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
         navigateRef.current('home');
         return;
       }
-      if (st.step === 'setup') setQuick(false);
+      if (st.step === 'setup' && quickRef.current) {
+        // יצאו מהשוט המהיר: המשקלים שמולאו מראש לא עוברים לשוט רגיל
+        setQuick(false); setYieldStop(''); setYieldGrams('');
+      }
       stepDirRef.current = 'back';
       setStep(st.step);
     };
@@ -346,8 +351,8 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     applySettings(lastShot);
   }
 
-  // שוט מהיר: אותן הגדרות, טופס קצר. שום מדידה, טעם או דירוג לא מועתקים —
-  // שמירה בלי להקליד הייתה רושמת את השוט הקודם כאילו נמדד שוב.
+  // שוט מהיר: אותן הגדרות, טופס קצר. שני המשקלים מתחילים מהשוט הקודם וניתנים לתיקון.
+  // זמן, טעם ודירוג לא מועתקים, ולכן אי אפשר לשמור שוט בלי להזין משהו חדש.
   function startQuickShot() {
     const base = lastShot && recommendationFor(
       beans.find((b) => b.id === lastShot.beanId), bags.find((b) => b.id === lastShot.bagId), lastShot.grinderId,
@@ -362,8 +367,10 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
     }
     applyLastShot();
     clearResults();
+    const weights = quickWeights(lastShot);
+    setYieldStop(weights.stop); setYieldGrams(weights.final);
     setRecommendation(repeatShot(lastShot, base,
-      `חזרה על ההגדרות של השוט האחרון (דירוג ${lastShot.rating}/10). את המשקלים, הזמן והטעם מזינים מחדש.`));
+      `חזרה על ההגדרות של השוט האחרון (דירוג ${lastShot.rating}/10). המשקלים ימולאו מהשוט הקודם, ואת הזמן, הטעם והדירוג מזינים מחדש.`));
     setQuick(true);
     goStep('brew');
   }
@@ -774,14 +781,14 @@ export function NewShotScreen({ navigate }: { navigate: (s: Screen) => void }) {
       </>
     );
 
-    // מצב "שוט מהיר": טופס קצר. ההגדרות מהשוט הקודם, המדידות מוזנות מחדש
+    // מצב "שוט מהיר": טופס קצר. ההגדרות והמשקלים מהשוט הקודם, השאר מוזן מחדש
     if (quick) {
       return (
         <div key="results" className={stepAnim}>
           <div className="card accent">
             <h2><BoltIcon size={20} /> שוט מהיר</h2>
             <p className="muted small" style={{ marginTop: 0 }}>
-              אותן הגדרות כמו בשוט הקודם: טחינה {grindSetting}, טמפרטורה {TEMP_LABELS[temp]}. הזן את מה שנמדד עכשיו.
+              אותן הגדרות כמו בשוט הקודם: טחינה {grindSetting}, טמפרטורה {TEMP_LABELS[temp]}. המשקלים מולאו מהשוט הקודם. תקן אותם אם הפעם יצא אחרת.
             </p>
             {weightFields}
             {ratioLine}

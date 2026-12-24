@@ -1,41 +1,7 @@
 import { db } from '../db/database';
-import { shotRatio, type Bean, type Shot } from '../domain/types';
-import { round2, shotMetrics } from './coffee/measurements';
+import type { Shot } from '../domain/types';
 
-// ייצוא CSV / Excel / גיבוי JSON מלא + שחזור.
-
-export const SHOT_HEADERS = [
-  'תאריך', 'פולים', 'גרם נכנס', 'גרם בעצירה', 'גרם סופי (אחרי טפטוף)', 'יחס', 'זמן (שניות)', 'זרימה (גרם/שניה)',
-  'טחינה', 'טמפרטורה', 'סלסלה', 'פורטפילטר', 'טעמים', 'עוצמה', 'איך נראתה הזרימה', 'Body', 'Crema', 'Aftertaste',
-  'דירוג', 'הערות',
-];
-
-export function shotRows(shots: Shot[], beans: Map<string, Bean>): (string | number)[][] {
-  // בלי עצירה מדודה הזרימה נשארת ריקה
-  const flow = (s: Shot) => shotMetrics(s).flow;
-  return shots.map((s) => [
-    new Date(s.createdAt).toLocaleString('he-IL'),
-    beans.get(s.beanId)?.name ?? '',
-    s.doseGrams,
-    s.yieldStopGrams ?? '',
-    s.yieldGrams,
-    Number(shotRatio(s).toFixed(2)),
-    s.brewTimeSec,
-    flow(s) === null ? '' : round2(flow(s)!),
-    s.grindSetting,
-    s.machineTemp,
-    s.basketType,
-    s.portafilterType,
-    [...s.tasteTags, s.tasteOther].filter(Boolean).join(', '),
-    s.strength ?? '',
-    s.flowSeen ?? '',
-    s.body ?? '',
-    s.crema ?? '',
-    s.aftertaste ?? '',
-    s.rating,
-    s.notes,
-  ]);
-}
+// גיבוי JSON מלא + שחזור.
 
 function download(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -48,31 +14,6 @@ function download(blob: Blob, filename: string): void {
 
 function stamp(): string {
   return new Date().toISOString().slice(0, 10);
-}
-
-export async function exportCsv(shots: Shot[], beans: Bean[]): Promise<void> {
-  const beanMap = new Map(beans.map((b) => [b.id, b]));
-  const rows = [SHOT_HEADERS, ...shotRows(shots, beanMap)];
-  const csv = rows
-    .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
-    .join('\r\n');
-  // BOM כדי ש-Excel יזהה עברית ב-UTF-8
-  download(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }), `barista-journal-${stamp()}.csv`);
-}
-
-export async function exportExcel(shots: Shot[], beans: Bean[]): Promise<void> {
-  // טעינה עצלה — הספרייה כבדה ונחוצה רק בייצוא
-  const XLSX = await import('xlsx');
-  const beanMap = new Map(beans.map((b) => [b.id, b]));
-  const ws = XLSX.utils.aoa_to_sheet([SHOT_HEADERS, ...shotRows(shots, beanMap)]);
-  const wb = XLSX.utils.book_new();
-  wb.Workbook = { Views: [{ RTL: true }] };
-  XLSX.utils.book_append_sheet(wb, ws, 'Shots');
-  const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-  download(
-    new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-    `barista-journal-${stamp()}.xlsx`,
-  );
 }
 
 export interface BackupFile {

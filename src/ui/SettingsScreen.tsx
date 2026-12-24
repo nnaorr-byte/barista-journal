@@ -5,27 +5,26 @@ import { grinderRepo, machineRepo, maintenanceRepo, userRepo, wipeAllData } from
 import type { Grinder, GrinderType, Machine, Shot } from '../domain/types';
 import { seedIfEmpty } from '../db/database';
 import { MAINTENANCE_RULES, computeMaintenanceStatus } from '../services/maintenance';
-import { exportBackup, exportCsv, exportExcel, getLastBackupAt, restoreBackup, shareBackup } from '../services/importExport';
+import { exportBackup, getLastBackupAt, restoreBackup, shareBackup } from '../services/importExport';
 import { createSnapshot, formatSize, listSnapshots, restoreSnapshot } from '../services/snapshots';
 import { dialJumps } from '../services/coffee/grinderResponse';
 import { ConfirmButton, Field } from './components';
 import { TargetSettings } from './TargetSettings';
 import { formatDate, formatDateTime } from './labels';
-import { ChartIcon, CheckIcon, ClipboardIcon, EditIcon, PackageIcon, PlusIcon, SaveIcon, SoapIcon, TimerIcon, ToolsIcon, TrashIcon, UserIcon, WarnIcon } from './icons';
+import { CheckIcon, EditIcon, PackageIcon, PlusIcon, SaveIcon, SoapIcon, TimerIcon, ToolsIcon, TrashIcon, UserIcon, WarnIcon } from './icons';
 
 export function SettingsScreen() {
   const data = useLiveQuery(async () => {
-    const [user, machines, grinders, events, shots, beans, snapshots] = await Promise.all([
+    const [user, machines, grinders, events, shots, snapshots] = await Promise.all([
       db.users.toArray().then((u) => u[0]),
       db.machines.toArray(),
       db.grinders.toArray(),
       db.maintenanceEvents.toArray(),
       db.shots.orderBy('createdAt').reverse().toArray(),
-      db.beans.toArray(),
       // רק המטא-דאטה — ה-payload הוא מגה-בייטים ואין לו מה לעשות ב-UI
       listSnapshots(),
     ]);
-    return { user, machines, grinders, events, shots, beans, snapshots };
+    return { user, machines, grinders, events, shots, snapshots };
   });
 
   const fileRef = useRef<HTMLInputElement>(null);
@@ -38,7 +37,7 @@ export function SettingsScreen() {
   const [restores, setRestores] = useState(0);
 
   if (!data?.user) return null;
-  const { user, machines, grinders, events, shots, beans, snapshots } = data;
+  const { user, machines, grinders, events, shots, snapshots } = data;
   const maintenance = computeMaintenanceStatus(events);
 
   return (
@@ -110,9 +109,9 @@ export function SettingsScreen() {
         ))}
       </div>
 
-      {/* ייצוא וגיבוי */}
+      {/* גיבוי ושחזור */}
       <div className="card">
-        <h2><PackageIcon size={20} /> ייצוא וגיבוי</h2>
+        <h2><PackageIcon size={20} /> גיבוי ושחזור</h2>
         <button
           className="btn block"
           onClick={async () => {
@@ -129,12 +128,6 @@ export function SettingsScreen() {
             : 'עוד לא בוצע גיבוי במכשיר הזה.'}
         </p>
         <div className="btn-row">
-          <button className="btn secondary" onClick={() => exportCsv(shots, beans)}>
-            <ClipboardIcon size={17} /> ייצוא CSV
-          </button>
-          <button className="btn secondary" onClick={() => exportExcel(shots, beans)}>
-            <ChartIcon size={17} /> ייצוא Excel
-          </button>
           <button className="btn secondary" onClick={async () => { await exportBackup(); setMessage('קובץ הגיבוי ירד למכשיר!'); }}>
             <SaveIcon size={17} /> גיבוי מלא (JSON)
           </button>

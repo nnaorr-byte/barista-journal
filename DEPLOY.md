@@ -23,7 +23,7 @@ git add -A src docs DESIGN.md && git commit -m "..." && git push origin main
 ```
 
 ```bash
-GITHUB_PAGES=true npm run build && npx gh-pages -d dist
+GITHUB_PAGES=true npm run build && npm run deploy
 ```
 
 ```bash
@@ -47,7 +47,7 @@ Pages מגיש את החדש תוך ~1–3 דקות מהדחיפה.
 | `npm run build` | `/` | הרצה מקומית (`npm run dev`, `npm run preview`) |
 | `GITHUB_PAGES=true npm run build` | `/barista-journal/` | GitHub Pages |
 
-`npx gh-pages -d dist` מפרסם את מה שיש ב-`dist` **באותו רגע**, ולכן חייבים
+`npm run deploy` (הכלי `gh-pages`, בגרסה נעולה ב-`package.json`) מפרסם את מה שיש ב-`dist` **באותו רגע**, ולכן חייבים
 לבנות עם `GITHUB_PAGES=true` מיד לפניו. ה-build האחרון (בלי המשתנה) מחזיר
 את `dist` המקומי, אחרת פתיחה ב-localhost תיתן מסך לבן.
 
